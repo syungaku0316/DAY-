@@ -55,18 +55,19 @@ test("似たテーマを増やさない", () => {
 });
 
 test("廃止したテーマは近い色へ移り、不明なキーは既定になる", () => {
-  ["red", "green", "yellow", "deepblue", "mint", "sumi", "kinari", "susutake", "koke", "budou"].forEach((k) => {
+  ["momiji", "nibi", "red", "green", "yellow", "deepblue", "mint", "sumi", "kinari", "susutake", "koke", "budou"].forEach((k) => {
     assert.ok(!THEME_PRESETS[k], k);
     assert.ok(THEME_PRESETS[resolveThemeKey(k)], k);
   });
-  assert.equal(resolveThemeKey("red"), "momiji");
+  assert.equal(resolveThemeKey("momiji"), "sakura");
+  assert.equal(resolveThemeKey("green"), "jade");
   assert.equal(resolveThemeKey("budou"), "midnight");
   keys.forEach((k) => assert.equal(resolveThemeKey(k), k));
   [null, undefined, "", "unknown", "constructor", "toString"].forEach((k) => assert.equal(resolveThemeKey(k), "sky"));
 });
 
 test("選択欄の並びと件数", () => {
-  assert.deepEqual(THEME_LIST.map((x) => x.key), ["momiji", "orange", "sky", "purple", "sakura", "nibi", "shikkoku", "dark", "midnight", "kinkon", "cud", "contrast"]);
+  assert.deepEqual(THEME_LIST.map((x) => x.key), ["orange", "jade", "sky", "purple", "sakura", "shikkoku", "dark", "crimson", "kinkon", "midnight", "cud", "contrast"]);
   assert.equal(FONT_LIST.length, 9);
 });
 
