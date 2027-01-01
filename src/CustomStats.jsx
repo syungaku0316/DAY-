@@ -14,6 +14,9 @@ import { computeAt, STAT_ROWS, COMPARE_LEVELS, MAX_LEVEL } from "./champGrowth.j
 import { BACKUP_FORMAT, buildBackup, backupToNodes } from "./backup.js";
 import { clockView, isAutoDue } from "./draftTimer.js";
 import { usableFirst } from "./draftList.js";
+import { computePickRates, sortPickRates, PICK_WR_MIN } from "./pickRate.js";
+import { unknownChamps, suggestChamp } from "./champCheck.js";
+import { historyView, HIST_PAGE } from "./matchHistory.js";
 import { FEARLESS_DATA_VER, isNewDeploy, oldClientWrote } from "./appVersion.js";
 import { splitIntoLobbies, lobbySwapCandidates, remainingPool, pinMatchOf, isPinnedFor, poolForMatch, splitWithPins, pinChangeClears, pinIssues } from "./lobby.js";
 import {
@@ -31,7 +34,7 @@ import {
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from "recharts";
-import { t, setLang, getLang, rankLabel, rankShortLang, initialLang, dateLocale, DICT } from "./i18n.js";
+import { t, setLang, getLang, rankLabel, rankShortLang, initialLang, dateLocale, DICT, brackets, paren, midDot } from "./i18n.js";
 import { champLabel, champCanonical, CHAMP_I18N } from "./champNames.js";
 import { PAGE_SOURCE } from "./pageSource.js";
 import { matchExpectations, allyPairs, roleComboKey } from "./synergy.js";
@@ -41,6 +44,10 @@ import { BIG_GAP_PT, INSIGHT_MIN_N, matchLaneDiffs, roleImpact, pairMatrix, hasB
 // 更新履歴パネルで最初に見せる件数(残りは「過去の更新も表示」で展開)
 const CHANGELOG_SHOWN = 5;
 const CHANGELOG = [
+  { date: "2027-01-01", text: "管理者がダイアログを開いている間に別の端末で試合が承認されると、その試合のレートが反映されないことがある不具合を修正。英語・韓国語の翻訳と用語を見直し" },
+  { date: "2027-01-01", text: "試合履歴(個別・全体)を月で絞り込めるように。直近50件より古い試合も表示・編集・削除が可能に" },
+  { date: "2027-01-01", text: "試合報告・試合の編集で、チャンピオン一覧にない名前を保存前に確認するように(近い名前も提案)。誤入力が入力候補に自動追加されないように変更" },
+  { date: "2027-01-01", text: "データベースに「ピック率」タブを追加(過去の全試合からチャンピオンごとのピック率・勝率・よく使う人を集計。ロール別の表示も可)" },
   { date: "2026-10-27", text: "個人成績で、参加率・KDA・勝率・サイド別勝率・スコア一覧・相性・直近の調子をロールごとに見られるように(「表示するロール」)。ロール別の勝率の平均にKDA未記録の試合が入っていなかったのを修正" },
   { date: "2026-10-27", text: "データベースに「相性ランキング」を追加(味方ペアごとに、試合前のレートから予想した勝率と実際の勝率の差。ロール別・選手別にも絞り込める)。個人成績の「相性のいい味方/苦手な相手」をロール別に分けて見られるように" },
   { date: "2026-10-27", text: "ロール分析の組み合わせ表に「分析コメント」を追加(対で逆転・勝ち寄り・負け寄り・傾向・偏りなし・データ不足を定型文で表示。Discord用コピーにも入る)" },
@@ -264,6 +271,9 @@ const ITEM_TIERS = [
 const statusRank = (p) => (p.status === "rest" ? 2 : p.adjust ? 1 : 0);
 // チームA=ブルーサイド / チームB=レッドサイド
 const sideLabel = (side) => (side === "A" ? t("report.011") : t("report.012"));
+// 報告者名が空の時の保存値(DBは日本語)。表示だけ翻訳する
+const ANON_REPORTER = "匿名";
+const reporterLabel = (name) => (name === ANON_REPORTER ? t("shell.012") : name);
 const PROFS = ["◎", "〇", "△", "×"];
 // 選手カード表示用の短縮表記(登録プルダウンの選択肢名はそのまま)
 const RANK_SHORT = { "マスター": "M", "グランドマスター": "GM", "チャレンジャー": "C", "アンランク": "U", "初心者": "初" };
@@ -438,7 +448,7 @@ function pairRow(x, color) {
         {x.myRole && <span style={{ marginLeft: 6, fontSize: 11.5, color: theme.textFaint, whiteSpace: "nowrap" }}>{t("synergy.024", { role: x.myRole })}</span>}
       </span>
       <span>
-        <span style={{ color: theme.textFaint, marginRight: 6 }}>{x.games}{t("scoutMulti.006")}</span>
+        <span style={{ color: theme.textFaint, marginRight: 6 }}>{x.games} {t("scoutMulti.006")}</span>
         <b style={{ color, fontSize: 15 }}>{Math.round(x.wr * 100)}%</b>
       </span>
     </div>
@@ -1061,7 +1071,7 @@ function ItemEfficiencyTab() {
                   )}
                   <span style={{ fontWeight: 700, flexShrink: 0 }}>{t(ITEM_STAT_LABEL_KEY[ri.key] || ri.key)}</span>
                   <span style={{ color: theme.textFaint, overflow: "hidden", textOverflow: "ellipsis" }}>
-                    {Math.round(ri.rate * 10) / 10}G/{PERCENT_DISPLAY_KEYS.has(ri.key) ? "1%" : t("items.042")}{ri.sourceName ? `（${ri.sourceName}）` : ""}
+                    {Math.round(ri.rate * 10) / 10}G/{PERCENT_DISPLAY_KEYS.has(ri.key) ? "1%" : t("items.042")}{ri.sourceName ? paren(ri.sourceName) : ""}
                   </span>
                 </div>
               ))}
@@ -1150,7 +1160,7 @@ function ItemEfficiencyTab() {
                     {expanded && (
                       <tr>
                         <td colSpan={5} style={{ padding: "4px 8px 10px 40px", fontSize: 12, color: theme.textSub, borderBottom: `1px solid ${theme.borderTable}` }}>
-                          {it.breakdown.map((b) => `${t(ITEM_STAT_LABEL_KEY[b.key] || b.key)} +${fmtStatValue(b.key, b.amount)} (${Math.round(b.goldValue).toLocaleString()}G)`).join(" ・ ")}
+                          {it.breakdown.map((b) => `${t(ITEM_STAT_LABEL_KEY[b.key] || b.key)} +${fmtStatValue(b.key, b.amount)} (${Math.round(b.goldValue).toLocaleString()}G)`).join(midDot())}
                         </td>
                       </tr>
                     )}
@@ -2295,7 +2305,7 @@ function FearlessDraftTab({ champList, ddVer, champImgMap, path = "customstats/f
   const gameNo = cup ? cup.nextNo : games.length + 1;
   const blueTeam = cup ? state.blue || cup.defaultBlue : null;
   const teamOfSide = (side) => (!cup ? null : side === "A" ? blueTeam : blueTeam === cup.teamA ? cup.teamB : cup.teamA);
-  const sideName = (side) => (cup ? `${sideLabel(side)} ・ ${cup.names[teamOfSide(side)] || ""}` : sideLabel(side));
+  const sideName = (side) => (cup ? `${sideLabel(side)}${midDot()}${cup.names[teamOfSide(side)] || ""}` : sideLabel(side));
   const step = draft.length;
   const done = step >= DRAFT_LEN; // BAN/PICK 20手完了(以降はロール宣言)
   const complete = done && rolesLocked.A && rolesLocked.B; // ロールも確定
@@ -2888,7 +2898,7 @@ function PlayerSlotCard({ p, role, name, mu, muNote = null, ChampIcon, onClick, 
         )}
       </div>
       <div style={{ fontSize: 14, color: theme.text, marginTop: 3, fontWeight: 700 }}>
-        {role}{t("balance.038")}{" "}
+        {role} {t("balance.038")}{" "}
         {bestChamp ? (
           <>
             <ChampIcon name={bestChamp[0]} size={16} />
@@ -2896,7 +2906,7 @@ function PlayerSlotCard({ p, role, name, mu, muNote = null, ChampIcon, onClick, 
             <span style={{ color: theme.textSub, fontWeight: 400 }}>
               {t("balance.039")}{" "}
               <b style={{ color: theme.accentBright, fontWeight: 700 }}>{Math.round((bestChamp[1].wins / bestChamp[1].games) * 100)}%</b>
-              {bestChamp[1].kn > 0 && ` KDA: ${(bestChamp[1].k / bestChamp[1].kn).toFixed(1)}/${(bestChamp[1].d / bestChamp[1].kn).toFixed(1)}/${(bestChamp[1].a / bestChamp[1].kn).toFixed(1)}`}）
+              {bestChamp[1].kn > 0 && ` KDA: ${(bestChamp[1].k / bestChamp[1].kn).toFixed(1)}/${(bestChamp[1].d / bestChamp[1].kn).toFixed(1)}/${(bestChamp[1].a / bestChamp[1].kn).toFixed(1)}`}{brackets()[1]}
             </span>
           </>
         ) : <span style={{ color: theme.textFaint, fontWeight: 400 }}>{t("stats.015")}</span>}
@@ -2962,7 +2972,7 @@ const fxToLocalInput = (ts) => {
 };
 const fxFromLocalInput = (v) => { const n = v ? new Date(v).getTime() : NaN; return Number.isFinite(n) ? n : null; };
 
-function FearlessTab({ view, data, players, champOptions, ChampIcon, ddVer, champImgMap, selTid, setSelTid, seriesKey, setSeriesKey, setTab, onOpenPlayer }) {
+function FearlessTab({ view, data, players, champOptions, draftChamps, ChampIcon, ddVer, champImgMap, selTid, setSelTid, seriesKey, setSeriesKey, setTab, onOpenPlayer }) {
   const tours = Object.values(data?.tournaments || {}).filter((x) => x && x.meta && x.meta.id)
     .sort((a, b) => (b.meta.createdAt || 0) - (a.meta.createdAt || 0));
   const activeId = data?.activeId || null;
@@ -2979,7 +2989,7 @@ function FearlessTab({ view, data, players, champOptions, ChampIcon, ddVer, cham
   const ctx = {
     tours, activeId, tour, tid, readOnly, rules, teamsObj, teamList, ordered, sched, seriesMap, resolved,
     locked: hasAnyResult(seriesMap), entryOpen: isEntryOpen(tour?.meta), teamName: (id) => teamsObj[id]?.name || t("cup.091"),
-    players, champOptions, ChampIcon, ddVer, champImgMap, setSelTid, seriesKey, setSeriesKey, setTab, onOpenPlayer,
+    players, champOptions, draftChamps, ChampIcon, ddVer, champImgMap, setSelTid, seriesKey, setSeriesKey, setTab, onOpenPlayer,
   };
   // 受付中 → 受付締切 → 開催中(最初の試合を記録) → 終了
   const statusKey = !tour ? null : tour.meta.status === "finished" ? "cup.006" : tour.meta.status === "running" ? "cup.008"
@@ -3095,7 +3105,7 @@ function TeamBuilderCard({ players, ChampIcon, rules, teamsObj = {}, others = []
   const save = async () => {
     if (!team.name) { await themedAlert(t("cup.030")); return; }
     if (!v.ok) {
-      await themedAlert([t("cup.031"), ...v.errors.map((e) => "・" + fxIssueText(e, nameOf, teamNameOf))].join("\n"));
+      await themedAlert([t("cup.031"), ...v.errors.map((e) => midDot().trim() + " " + fxIssueText(e, nameOf, teamNameOf))].join("\n"));
       return;
     }
     await onSave(team);
@@ -3213,7 +3223,7 @@ function TeamBuilderCard({ players, ChampIcon, rules, teamsObj = {}, others = []
                     </div>
                     <div style={{ fontSize: 12, color: theme.textFaint }}>
                       {rankLabel(p.rank)}
-                      {other ? ` ・ ${t("cup.023", { team: other.name })}` : mine ? ` ・ ${t("cup.024")}` : ""}
+                      {other ? midDot() + t("cup.023", { team: other.name }) : mine ? midDot() + t("cup.024") : ""}
                     </div>
                   </div>
                   <div style={{ fontWeight: 700, fontSize: 15, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
@@ -3677,7 +3687,7 @@ function FxWinnerQuick({ ctx, cur }) {
           <b>{t("cup.155", { n: g.no })}</b>
           {[g.blue, g.red].map((id) => (
             <button key={id} className="cs-btn-ghost" style={fxSmallBtn} onClick={() => setWinner(g, id)}>
-              {sideLabel(id === g.blue ? "A" : "B")} ・ {teamName(id)}
+              {sideLabel(id === g.blue ? "A" : "B")}{midDot()}{teamName(id)}
             </button>
           ))}
         </div>
@@ -3688,7 +3698,7 @@ function FxWinnerQuick({ ctx, cur }) {
 
 // 大会シリーズ用のフィアレスドラフト。シリーズごとに別の盤面を持ち、試合を確定するとピック記録へ自動で反映する
 function FxDraftView({ ctx }) {
-  const { tid, tour, readOnly, entryOpen, resolved, seriesMap, teamsObj, teamName, champOptions, ddVer, champImgMap, seriesKey, setSeriesKey } = ctx;
+  const { tid, tour, readOnly, entryOpen, resolved, seriesMap, teamsObj, teamName, draftChamps, ddVer, champImgMap, seriesKey, setSeriesKey } = ctx;
   const playable = resolved.filter((s) => s.a && s.b);
   const cur = playable.find((s) => s.key === seriesKey) || playable.find((s) => !s.state.done) || playable[0] || null;
   if (!cur) return <EmptyState text={t("cup.098")} />;
@@ -3737,12 +3747,12 @@ function FxDraftView({ ctx }) {
         ))}
       </div>
       <div style={{ fontSize: 13, color: theme.textFaint, lineHeight: 1.6 }}>
-        <b style={{ color: theme.text }}>{t(FX_STAGE_KEYS[cur.key])} ・ {teamName(cur.a)} {cur.state.winsA} - {cur.state.winsB} {teamName(cur.b)}</b>
+        <b style={{ color: theme.text }}>{t(FX_STAGE_KEYS[cur.key])}{midDot()}{teamName(cur.a)} {cur.state.winsA} - {cur.state.winsB} {teamName(cur.b)}</b>
         <span style={{ marginLeft: 8 }}>{t("cup.151")}</span>
       </div>
       <FxWinnerQuick ctx={ctx} cur={cur} />
       <FearlessDraftTab key={`${tid}-${cur.key}`} path={`customstats/cup/tournaments/${tid}/drafts/${cur.key}`}
-        champList={champOptions} ddVer={ddVer} champImgMap={champImgMap}
+        champList={draftChamps} ddVer={ddVer} champImgMap={champImgMap}
         cup={{
           teamA: cur.a, teamB: cur.b, names: { [cur.a]: teamName(cur.a), [cur.b]: teamName(cur.b) },
           lockedMap, nextNo, defaultBlue: cur.a, chooser: sideChooser(gamesObj, nextNo), done: cur.state.done, pendingNo: cur.state.pendingNo,
@@ -3926,7 +3936,7 @@ function FxPicksView({ ctx }) {
             {[g.blue, g.red].map((id) => (
               <div key={id} style={{ marginBottom: 6 }}>
                 <div style={{ fontSize: 13, fontWeight: 700, color: sideColor(id, g) }}>
-                  {sideLabel(id === g.blue ? "A" : "B")} ・ {teamName(id)}
+                  {sideLabel(id === g.blue ? "A" : "B")}{midDot()}{teamName(id)}
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", marginTop: 2 }}>
                   {FX_ROLES.map((r) => {
@@ -3982,7 +3992,7 @@ function FxPicksView({ ctx }) {
               return (
                 <div key={id} style={{ border: `1px solid ${id === form.blue ? theme.sideA : theme.sideB}`, borderRadius: 8, padding: 10 }}>
                   <div style={{ fontWeight: 700, color: id === form.blue ? theme.sideA : theme.sideB, marginBottom: 6 }}>
-                    {sideLabel(id === form.blue ? "A" : "B")} ・ {tm.name}
+                    {sideLabel(id === form.blue ? "A" : "B")}{midDot()}{tm.name}
                     <span style={{ fontWeight: 400, color: lc.total10 > lc.cap10 ? theme.teamB : theme.textFaint, fontSize: 13, marginLeft: 8 }}>{fmtTenths(lc.total10)} / {rules.pointCap}pt</span>
                   </div>
                   {FX_ROLES.map((r) => {
@@ -4166,6 +4176,10 @@ export default function CustomStats() {
   const [tab, setTab] = useState("attendance");
   const [players, setPlayers] = useState([]);
   const [matches, setMatches] = useState([]);
+  // ダイアログを待つ間に他端末の承認・削除が届くことがある。await の後でレートを再計算する時は必ずこちらを読む
+  // (関数を呼んだ時点の matches で再計算すると、その間に承認された試合のレートが消える)
+  const matchesRef = useRef(matches);
+  matchesRef.current = matches;
   const [rankRequests, setRankRequests] = useState([]); // ランク変更申請(承認待ち)
   const [requests, setRequests] = useState([]); // 要望掲示板の投稿
   const [fearlessData, setFearlessData] = useState(null); // フィアレス大会(customstats/cup)
@@ -4556,15 +4570,29 @@ export default function CustomStats() {
     clearOcr();
   };
 
+  // 一覧にないチャンピオン名が入っていたら、保存前に確認する(誤入力の記録を防ぐ)。続けてよければ true。
+  // 過去に候補入りした名前(customChamps)は誤入力を含み得るため、一覧にある名前としては扱わない
+  const confirmChampNames = async (es) => {
+    const official = new Set([...(ddChamps ? ddChamps.map((x) => x.name) : CHAMPIONS), ...Object.keys(CHAMP_I18N)]);
+    const unknown = unknownChamps(es.map((e) => champCanonical(e.champion)), official);
+    if (!unknown.length) return true;
+    const hints = unknown.map((name) => champLabel(suggestChamp(name, official, (c) => [c, ...(CHAMP_I18N[c] || [])])));
+    const lines = unknown.map((name, i) => t("otp.008", { name }) + (hints[i] ? "\n→ " + t("report.044", { name: hints[i] }) : ""));
+    // 強調は長い名前から(「レネク」が「レネクトン」の一部だけを強調しないように)
+    const marks = [...unknown, ...hints].filter(Boolean).sort((a, b) => b.length - a.length);
+    return themedConfirm([...lines, "", t("report.045")].join("\n"), marks);
+  };
+
   const submitReport = async () => {
     if (teamOf("A").length === 0 || teamOf("B").length === 0 || !winner) return;
     const entryErrs = matchEntryErrors(entries);
     if (entryErrs.length) { await themedAlert(entryErrs.join("\n")); return; }
+    if (!(await confirmChampNames(entries))) return;
     const match = {
       id: crypto.randomUUID(),
       entries: entries.map((e) => ({ ...e, champion: champCanonical(e.champion) })), winner,
       kda: kdaInputs,
-      reporter: reporterName || t("shell.012"),
+      reporter: reporterName || ANON_REPORTER,
       timestamp: Date.now(),
       status: "pending",
       image: reportImage || null,
@@ -4575,19 +4603,11 @@ export default function CustomStats() {
       Math.abs(m.timestamp - match.timestamp) < 30 * 60 * 1000 &&
       memberKey(m.entries) === memberKey(match.entries));
     if (dup) {
-      const ok = await themedConfirm(t("shell.074", { status: dup.status === "pending" ? t("shell.013") : t("shell.014") }));
+      const ok = await themedConfirm([t("shell.074", { status: dup.status === "pending" ? t("header.026") : t("histAll.001") }), t("shell.089")].join("\n"));
       if (!ok) return;
     }
-    setMatches([...matches, match]);
+    setMatches([...matchesRef.current, match]);
     await saveMatch(match);
-    // 未知のチャンピオン名を共有リストへ自動追加
-    const known = new Set([...(ddChamps ? ddChamps.map((x) => x.name) : CHAMPIONS), ...customChamps]);
-    const newNames = entries.map((e) => e.champion.trim()).filter((n) => n && !known.has(n));
-    if (newNames.length) {
-      const nextCC = [...customChamps, ...Array.from(new Set(newNames))];
-      setCustomChamps(nextCC);
-      await saveShared("champions", nextCC);
-    }
     setEntries([]); setKdaInputs({}); setReporterName(""); setWinner("");
     setReportImage(null); setOcrRows(null);
     setTab("pending");
@@ -4596,7 +4616,7 @@ export default function CustomStats() {
   // PASS認証: 承認(レート反映) / 却下(破棄)
   const approveMatch = async (matchId) => {
     if (!(await requireAdminPass(t("shell.015")))) return;
-    const match = matches.find((m) => m.id === matchId);
+    const match = matchesRef.current.find((m) => m.id === matchId);
     if (!match || match.status !== "pending") return;
     // 修正前に報告された不正な試合(人数違い・ロール重複)はレートに入れない。編集で直してから承認する
     const entryErrs = matchEntryErrors(match.entries);
@@ -4606,10 +4626,11 @@ export default function CustomStats() {
     if (!claimed) { themedAlert(t("shell.016")); return; }
     // 承認済みに、より新しい試合がある場合(=後から報告された古い試合の承認)は
     // 差分適用だと以降のレート/履歴が時系列とずれるため全再計算する
-    const priorApproved = matches.filter((m) => m.status === "approved");
+    const latest = matchesRef.current;
+    const priorApproved = latest.filter((m) => m.status === "approved" && m.id !== matchId);
     const isLate = priorApproved.some((m) => m.timestamp > match.timestamp);
     const approved = { ...match, status: "approved" };
-    setMatches(matches.map((m) => (m.id === matchId ? { ...m, status: "approved", image: null } : m)));
+    setMatches(latest.map((m) => (m.id === matchId ? { ...m, status: "approved", image: null } : m)));
     await updateAllPlayers((list) => (isLate ? recomputeAll(list, [...priorApproved, approved]) : applyMatchToPlayers(list, approved)));
     // 承認後は添付画像を削除(容量節約)
     const db = getDb();
@@ -4618,14 +4639,14 @@ export default function CustomStats() {
 
   const rejectMatch = async (matchId) => {
     if (!(await requireAdminPass(t("shell.017")))) return;
-    setMatches(matches.filter((m) => m.id !== matchId));
+    setMatches(matchesRef.current.filter((m) => m.id !== matchId));
     await removeMatchDb(matchId);
   };
 
   // PASS認証つき試合削除 → 全レート再計算
   const deleteMatch = async (matchId) => {
     if (!(await requireAdminPass(t("shell.018")))) return;
-    const nextMatches = matches.filter((m) => m.id !== matchId);
+    const nextMatches = matchesRef.current.filter((m) => m.id !== matchId);
     setMatches(nextMatches);
     await removeMatchDb(matchId);
     await updateAllPlayers((list) => recomputeAll(list, nextMatches)); // 承認待ちは recomputeAll 側で除外
@@ -4663,9 +4684,9 @@ export default function CustomStats() {
     const req = rankRequests.find((r) => r.id === id);
     if (!req) return;
     const changeLines = [];
-    if (req.toRank !== req.fromRank) changeLines.push(`ランク: ${req.fromRank}→${req.toRank}`);
+    if (req.toRank !== req.fromRank) changeLines.push(`${t("shell.021")} ${rankLabel(req.fromRank)}→${rankLabel(req.toRank)}`);
     ROLES.forEach((r) => { if (req.toProfs[r] !== req.fromProfs[r]) changeLines.push(`${r}: ${req.fromProfs[r]}→${req.toProfs[r]}`); });
-    if (!(await requireAdminPass(t("shell.076", { name: req.playerName, lines: changeLines.join(" / ") })))) return;
+    if (!(await requireAdminPass([t("shell.076", { name: req.playerName }), changeLines.join(" / ")].join("\n")))) return;
     const baseMu = RANKS.find(([label]) => label === req.toRank)?.[1] ?? MU0;
     const applyReq = (p) => {
       const roles = { ...p.roles };
@@ -4681,7 +4702,7 @@ export default function CustomStats() {
     };
     // ランク/熟練度変更(初期値変更)が過去試合に波及するため全再計算
     setRankRequests(rankRequests.filter((r) => r.id !== id));
-    await updateAllPlayers((list) => { const patched = patchPlayerById(list, req.playerId, applyReq); return patched && recomputeAll(patched, matches); });
+    await updateAllPlayers((list) => { const patched = patchPlayerById(list, req.playerId, applyReq); return patched && recomputeAll(patched, matchesRef.current); });
     await removeRankRequestDb(id);
   };
   const rejectRankRequest = async (id) => {
@@ -4724,7 +4745,7 @@ export default function CustomStats() {
     // 初期値変更が過去試合に波及するため全再計算
     const targetId = editId;
     setEditId(null); setEditForm(null);
-    await updateAllPlayers((list) => { const patched = patchPlayerById(list, targetId, applyEdit); return patched && recomputeAll(patched, matches); });
+    await updateAllPlayers((list) => { const patched = patchPlayerById(list, targetId, applyEdit); return patched && recomputeAll(patched, matchesRef.current); });
   };
 
   const exportData = () => {
@@ -4752,7 +4773,7 @@ export default function CustomStats() {
         rows.push([
           new Date(m.timestamp).toLocaleString(dateLocale()), nameOf(e.playerId), e.team, e.role,
           champLabel(e.champion) || "", kda.k ?? "", kda.d ?? "", kda.a ?? "",
-          e.team === m.winner ? t("shell.034") : t("shell.035"), m.reporter,
+          e.team === m.winner ? t("shell.034") : t("shell.035"), reporterLabel(m.reporter),
         ]);
       });
     });
@@ -4769,12 +4790,12 @@ export default function CustomStats() {
   // 計算式変更時などに、登録済みの試合履歴から連勝/連敗カウント込みで全レートを再計算
   const recomputeStreaks = async () => {
     if (!(await requireAdminPass(t("shell.036")))) return;
-    await updateAllPlayers((list) => recomputeAll(list, matches));
+    await updateAllPlayers((list) => recomputeAll(list, matchesRef.current));
     setIoMsg(t("shell.037"));
   };
 
   const resetSeason = async () => {
-    if (!(await requireAdminPass(t("shell.038")))) return;
+    if (!(await requireAdminPass([t("shell.038"), t("shell.088")].join("\n")))) return;
     if (!(await themedConfirm(t("shell.039")))) return;
     exportData();
     const compress = (list) => list.map((p) => {
@@ -4987,7 +5008,7 @@ export default function CustomStats() {
       const latest = localStorage.getItem("crl-backup");
       if (!latest && !gens.length) { setIoMsg(t("shell.048")); return; }
       const opts = [latest && { label: t("shell.049"), data: latest }, ...gens.map((g, i) => ({ label: t("shell.080", { n: i + 1, date: new Date(g.savedAt).toLocaleString(dateLocale()) }), data: g.data }))].filter(Boolean);
-      const pick = await themedPrompt(t("shell.081", { list: opts.map((o, i) => `${i}: ${o.label}`).join("\n") }), { defaultValue: "0" });
+      const pick = await themedPrompt([t("shell.081"), ...opts.map((o, i) => `${i}: ${o.label}`)].join("\n"), { defaultValue: "0" });
       if (pick === null) return;
       const sel = opts[Number(pick)] || opts[0];
       setIoText(sel.data);
@@ -5074,10 +5095,14 @@ export default function CustomStats() {
     if (entryErrs.length) { setEditMatchError(entryErrs.join(" / ")); return; }
     const orig = matches.find((m) => m.id === editMatchId);
     if (!orig) return;
+    if (!(await confirmChampNames(editMatchForm.entries))) return;
     if (!(await requireAdminPass(orig.status === "approved" ? t("shell.056") : t("shell.057")))) return;
-    const updated = { ...orig, entries: editMatchForm.entries.map((e) => ({ ...e, champion: champCanonical(e.champion) })), winner: editMatchForm.winner, kda: editMatchForm.kda };
-    const nextMatches = matches.map((m) => (m.id === editMatchId ? updated : m));
-    if (orig.status === "approved") {
+    // ダイアログの間に他端末で承認・削除されていることがあるので取り直す
+    const latest = matchesRef.current.find((m) => m.id === editMatchId);
+    if (!latest) { setEditMatchId(null); setEditMatchForm(null); await themedAlert(t("shell.016")); return; }
+    const updated = { ...latest, entries: editMatchForm.entries.map((e) => ({ ...e, champion: champCanonical(e.champion) })), winner: editMatchForm.winner, kda: editMatchForm.kda };
+    const nextMatches = matchesRef.current.map((m) => (m.id === editMatchId ? updated : m));
+    if (latest.status === "approved") {
       // レート反映済み試合の修正は全再計算が必要
       await updateAllPlayers((list) => recomputeAll(list, nextMatches));
     }
@@ -6218,6 +6243,7 @@ export default function CustomStats() {
             { id: "board", icon: Trophy, label: t("header.022") },
             { id: "stats", icon: UserRound, label: t("header.023") },
             { id: "records", icon: Medal, label: t("shell.014") },
+            { id: "champPick", icon: Swords, label: t("pick.001") },
             { id: "rateTable", icon: ListOrdered, label: t("board.014") },
             { id: "roleImpact", icon: Crosshair, label: t("roleImpact.001") },
             { id: "pairSynergy", icon: Handshake, label: t("synergy.001") },
@@ -6541,7 +6567,7 @@ export default function CustomStats() {
                     <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "6px 0", borderBottom: `1px solid ${theme.borderTable}` }}>
                       <span style={{ fontWeight: 700 }}>{r.playerName}</span>
                       <span style={{ color: theme.textSub, display: "flex", flexDirection: "column", gap: 2 }}>
-                        {r.toRank !== r.fromRank && <span>{t("shell.021")} {r.fromRank} → <b style={{ color: theme.accent }}>{r.toRank}</b></span>}
+                        {r.toRank !== r.fromRank && <span>{t("shell.021")} {rankLabel(r.fromRank)} → <b style={{ color: theme.accent }}>{rankLabel(r.toRank)}</b></span>}
                         {profDiffs.length > 0 && <span>{t("playerReq.004")} {profDiffs.map((role) => `${role} ${r.fromProfs[role]}→${r.toProfs[role]}`).join(t("common.003"))}</span>}
                       </span>
                       <span style={{ fontSize: 13, color: theme.textFaint }}>{new Date(r.ts).toLocaleString(dateLocale())}</span>
@@ -6568,7 +6594,7 @@ export default function CustomStats() {
               {pendingMatches.map((m) => (
                 <div key={m.id} style={cardStyle}>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14, color: theme.textSub, marginBottom: 8 }}>
-                    <span>{t("pending.002")} {m.reporter}</span>
+                    <span>{t("pending.002")} {reporterLabel(m.reporter)}</span>
                     <span>{new Date(m.timestamp).toLocaleString(dateLocale())}</span>
                   </div>
                   <div style={m.image ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, alignItems: "start" } : undefined} className={m.image ? "cs-cols2" : undefined}>
@@ -6583,7 +6609,7 @@ export default function CustomStats() {
                               <tr key={e.playerId}>
                                 <td style={{ color: e.team === "A" ? theme.sideA : theme.sideB, fontWeight: 700 }}>{nameOf(e.playerId)}</td>
                                 <td>{e.role}</td>
-                                <td>{e.champion || "-"}</td>
+                                <td>{champLabel(e.champion) || "-"}</td>
                                 <td>{m.kda[e.playerId] ? `${m.kda[e.playerId].k}/${m.kda[e.playerId].d}/${m.kda[e.playerId].a}` : "-"}</td>
                               </tr>
                             ))}
@@ -6650,15 +6676,8 @@ export default function CustomStats() {
               <div style={{ fontSize: 13, color: theme.textFaint, marginBottom: 8 }}>
                 {t("histP.005")}
               </div>
-              <table className="cs-table">
-                <thead><tr><th></th><th>{t("shell.027")}</th><th>{t("report.011")}</th><th>{t("report.012")}</th><th>{t("histP.006")}</th><th></th></tr></thead>
-                <tbody>
-                  {[...approvedMatches]
-                    .filter((m) => !chartPlayerId || m.entries.some((e) => e.playerId === chartPlayerId))
-                    .sort((a, b) => b.timestamp - a.timestamp).slice(0, 50)
-                    .map((m) => renderMatchRow(m, { readOnly: true }))}
-                </tbody>
-              </table>
+              <MatchHistoryTable matches={approvedMatches.filter((m) => !chartPlayerId || m.entries.some((e) => e.playerId === chartPlayerId))}
+                renderRow={(m) => renderMatchRow(m, { readOnly: true })} />
             </>
           )}
         </div>
@@ -6674,14 +6693,7 @@ export default function CustomStats() {
               <div style={{ fontSize: 14, color: theme.textSub, marginBottom: 10 }}>
                 {t("histAll.001")} {approvedMatches.length} {t("histAll.002")}
               </div>
-              <table className="cs-table">
-                <thead><tr><th></th><th>{t("shell.027")}</th><th>{t("report.011")}</th><th>{t("report.012")}</th><th>{t("histP.006")}</th><th></th></tr></thead>
-                <tbody>
-                  {[...approvedMatches]
-                    .sort((a, b) => b.timestamp - a.timestamp).slice(0, 50)
-                    .map((m) => renderMatchRow(m, { readOnly: false }))}
-                </tbody>
-              </table>
+              <MatchHistoryTable matches={approvedMatches} renderRow={(m) => renderMatchRow(m, { readOnly: false })} />
               <div style={{ fontSize: 13, color: theme.textFaint, marginTop: 8 }}>
                 {t("histAll.003")}
               </div>
@@ -6847,7 +6859,7 @@ export default function CustomStats() {
             <div className="cs-side-narrow">
               <div style={cardStyle}>
                 <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
-                  <div style={{ fontSize: 19, fontWeight: 700, color: theme.accent }}>{active.label}（{active.key.startsWith("kill1") || active.key === "assist1" || active.key === "death1" ? t("records.021") : active.key === "wr" || active.key === "kda" ? t("records.022") : t("records.023")}）</div>
+                  <div style={{ fontSize: 19, fontWeight: 700, color: theme.accent }}>{active.label}{brackets()[0]}{active.key.startsWith("kill1") || active.key === "assist1" || active.key === "death1" ? t("records.021") : active.key === "wr" || active.key === "kda" ? t("records.022") : t("records.023")}{brackets()[1]}</div>
                   {active.headRight && (
                     <div style={{ fontSize: 19, fontWeight: 700, color: theme.textSub }}>{active.headRight}</div>
                   )}
@@ -6969,6 +6981,12 @@ export default function CustomStats() {
         );
       })()}
 
+      {/* ---------- CHAMP PICK(チャンピオンのピック率) ---------- */}
+      {tab === "champPick" && (
+        <ChampPickTab matches={matches} players={players} ChampIcon={ChampIcon}
+          onOpenPlayer={(id) => { setStatsPlayerId(id); setTab("stats"); }} />
+      )}
+
       {/* ---------- RATE TABLE(ランク別レート基準の早見表) ---------- */}
       {tab === "rateTable" && (
         <div>
@@ -7025,6 +7043,8 @@ export default function CustomStats() {
       {["fxTeams", "fxBracket", "fxDraft", "fxPicks", "fxStats"].includes(tab) && (
         <FearlessTab view={tab} data={fearlessData} players={players} ChampIcon={ChampIcon} ddVer={ddVer} champImgMap={champImgMap}
           champOptions={[...(ddChamps ? ddChamps.map((x) => x.name) : CHAMPIONS), ...customChamps]}
+          // ドラフトの一覧は公式のチャンピオンのみ(試合報告から学習した名前は誤入力を含み得るため入れない)
+          draftChamps={ddChamps ? ddChamps.map((x) => x.name) : CHAMPIONS}
           selTid={fxTid} setSelTid={setFxTid} seriesKey={fxSeriesKey} setSeriesKey={setFxSeriesKey} setTab={setTab}
           onOpenPlayer={(id) => { setStatsPlayerId(id); setTab("stats"); }} />
       )}
@@ -7980,7 +8000,7 @@ export default function CustomStats() {
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 17 }}>{myPlayer.name}</div>
-                    <div style={{ fontSize: 13, color: theme.textSub }}>{rankLabel(myPlayer.rank)} ・ {t("stats.004")} {myPlayer.wins}{t("board.010")}{myPlayer.losses}{t("board.011")}</div>
+                    <div style={{ fontSize: 13, color: theme.textSub }}>{rankLabel(myPlayer.rank)}{midDot()}{t("stats.004")} {myPlayer.wins}{t("board.010")}{myPlayer.losses}{t("board.011")}</div>
                   </div>
                   <button className="cs-btn-ghost" style={{ padding: "3px 10px", fontSize: 13, marginLeft: "auto" }} onClick={() => setMyPickerOpen(true)}>{t("attend.030")}</button>
                 </div>
@@ -8294,7 +8314,7 @@ export default function CustomStats() {
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 6 }}>
                     <label style={{ ...labelStyle, fontSize: 14, marginBottom: 6 }}>{t("players.066")}</label>
-                    <span style={{ fontSize: 11.5, color: theme.textFaint }}>{t("players.006")}（◎1.00 〇0.92 △0.85 ×0.75）</span>
+                    <span style={{ fontSize: 11.5, color: theme.textFaint }}>{t("players.006")}{paren("◎1.00 〇0.92 △0.85 ×0.75")}</span>
                   </div>
                   <div className="cs-reg-roles">
                     {ROLES.map((r) => {
@@ -8424,7 +8444,7 @@ export default function CustomStats() {
                   <option value="name">{t("players.023")}</option>
                   <option value="rate_desc">{t("players.024")}</option>
                   <option value="rate_asc">{t("players.025")}</option>
-                  {ROLES.map((r) => <option key={r} value={`role_${r}`}>{r}{t("players.026")}</option>)}
+                  {ROLES.map((r) => <option key={r} value={`role_${r}`}>{r} {t("players.026")}</option>)}
                 </select>
               </span>
               <button className="cs-btn" style={{ padding: "8px 16px" }} onClick={() => setTab("playerRegister")}>
@@ -8446,7 +8466,7 @@ export default function CustomStats() {
                   color: playerFilter === key ? theme.accent : theme.textSub,
                   fontWeight: playerFilter === key ? 700 : 500,
                 }} onClick={() => { setPlayerFilter(key); setListLimit(20); }}>
-                  {label}（{count}）
+                  {label}{paren(count)}
                 </button>
               ))}
               {myPlayerId && (
@@ -8461,8 +8481,8 @@ export default function CustomStats() {
               <button className="cs-btn-ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => setAllInactive(true)}>{t("players.020")}</button>
               <button className="cs-btn-ghost" style={{ padding: "4px 10px", fontSize: 13 }} onClick={() => setAllInactive(false)}>{t("players.021")}</button>
               <span style={{ fontSize: 12, color: theme.textFaint, marginLeft: "auto" }}>
-                {t("players.045", { a: searched.length, b: players.length })} ・ {t("players.032")}（◎1.00 〇0.92 △0.85 ×0.75）
-                {players.some((p) => p.honorRank) && <> ・ {t("players.071")}</>}
+                {t("players.045", { a: searched.length, b: players.length })}{midDot()}{t("players.032")}{paren("◎1.00 〇0.92 △0.85 ×0.75")}
+                {players.some((p) => p.honorRank) && <>{midDot()}{t("players.071")}</>}
               </span>
             </div>
 
@@ -8706,6 +8726,134 @@ export default function CustomStats() {
 const labelStyle = { display: "block", fontSize: 15.5, color: theme.textSub, marginBottom: 6 };
 const cardStyle = { background: theme.surface, border: `1px solid ${theme.borderTable}`, borderRadius: 12, padding: 14, boxShadow: "0 1px 4px rgba(27,58,86,0.07)" };
 
+// チャンピオンのピック率。承認済みの試合から毎回計算する(DBには保存しない)
+const PICK_ROWS_INITIAL = 30;
+function ChampPickTab({ matches, players, ChampIcon, onOpenPlayer }) {
+  const lang = getLang();
+  const [role, setRole] = useState("ALL");
+  const [sortKey, setSortKey] = useState("rate"); // rate | wr
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const stats = useMemo(
+    () => computePickRates(matches.filter((m) => m.status === "approved"), role, champCanonical),
+    [matches, role]
+  );
+  const sorted = useMemo(
+    () => sortPickRates(stats.rows, sortKey, (a, b) => champLabel(a).localeCompare(champLabel(b), lang)),
+    [stats, sortKey, lang]
+  );
+  const nameOf = useMemo(() => new Map(players.map((p) => [p.id, p.name])), [players]);
+  if (!stats.total) return <EmptyState text={t("stats.023")} />;
+
+  const q = toKatakana(query.trim().toLowerCase());
+  const ranked = sorted.map((r, i) => ({ ...r, no: i + 1 }));
+  const matched = !q ? ranked : ranked.filter((r) =>
+    [r.name, champLabel(r.name), ...(CHAMP_I18N[r.name] || [])].some((s) => s && toKatakana(s.toLowerCase()).includes(q)));
+  const shown = q || expanded ? matched : matched.slice(0, PICK_ROWS_INITIAL);
+  const maxRate = Math.max(0, ...stats.rows.map((r) => r.rate));
+  const dateOf = (ts) => new Date(ts).toLocaleDateString(dateLocale());
+  return (
+    <div>
+      <div style={{ ...cardStyle, marginBottom: 12, fontSize: 13, color: theme.textSub, lineHeight: 1.7 }}>
+        {t("pick.002")}
+        <div style={{ color: theme.textFaint }}>{t("pick.003", { n: PICK_WR_MIN })}</div>
+        <div style={{ marginTop: 4, fontSize: 15, fontWeight: 700, display: "flex", gap: "2px 18px", flexWrap: "wrap" }}>
+          <span>{t("pick.004", { n: stats.total, from: dateOf(stats.from), to: dateOf(stats.to) })}</span>
+          <span>{t("pick.005", { n: stats.rows.length })}</span>
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: "8px 16px", flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
+        <SegGroup>
+          {["ALL", ...ROLES].map((r) => (
+            <SegBtn key={r} active={role === r} onClick={() => setRole(r)}>{r === "ALL" ? t("board.001") : r}</SegBtn>
+          ))}
+        </SegGroup>
+        <SegGroup label={t("pick.008")}>
+          {[["rate", t("pick.001")], ["wr", t("board.006")]].map(([k, lb]) => (
+            <SegBtn key={k} active={sortKey === k} onClick={() => setSortKey(k)}>{lb}</SegBtn>
+          ))}
+        </SegGroup>
+        <input className="cs-input" placeholder={t("growth.004")} value={query} onChange={(ev) => setQuery(ev.target.value)}
+          style={{ flex: "1 1 180px", maxWidth: 320, minWidth: 0, padding: "7px 10px", fontSize: 14, boxSizing: "border-box" }} />
+      </div>
+      {shown.length === 0 ? <EmptyState text={t("records.024")} /> : (
+        <div className="cs-scroll" style={{ overflowX: "auto" }}>
+          <table className="cs-table">
+            <thead><tr><th>#</th><th>{t("shell.031")}</th><th>{t("pick.001")}</th><th>{t("pick.006")}</th><th>{t("board.006")}</th><th>{t("pick.007")}</th></tr></thead>
+            <tbody>
+              {shown.map((r) => (
+                <tr key={r.name}>
+                  <td style={{ color: r.no <= 3 ? theme.accent : theme.textSub, fontWeight: 700 }}>{r.no}</td>
+                  <td style={{ fontWeight: 700, textAlign: "left", whiteSpace: "nowrap" }}><ChampIcon name={r.name} />{champLabel(r.name)}</td>
+                  <td>
+                    <div style={{ fontSize: 17, fontWeight: 700 }}>{(r.rate * 100).toFixed(1)}%</div>
+                    <div style={{ height: 5, minWidth: 50, borderRadius: 3, background: theme.borderTable, overflow: "hidden", marginTop: 3 }}>
+                      <div style={{ width: `${(r.rate / maxRate) * 100}%`, height: "100%", background: theme.accent }} />
+                    </div>
+                  </td>
+                  <td>{r.picks}</td>
+                  <td style={{ whiteSpace: "nowrap", opacity: r.picks < PICK_WR_MIN ? 0.5 : 1 }}>
+                    <span style={{ fontWeight: 700 }}>{Math.round(r.wr * 100)}%</span>
+                    <div style={{ fontSize: 13, color: theme.textSub }}>{r.wins}{t("board.010")}{r.picks - r.wins}{t("board.011")}</div>
+                  </td>
+                  <td style={{ fontSize: 14 }}>
+                    <div style={{ display: "flex", gap: "2px 12px", flexWrap: "wrap", justifyContent: "center" }}>
+                      {r.users.filter((u) => nameOf.has(u.id)).slice(0, 3).map((u) => (
+                        <span key={u.id} onClick={() => onOpenPlayer(u.id)} style={{ cursor: "pointer", whiteSpace: "nowrap" }}>
+                          {nameOf.get(u.id)} <b style={{ color: theme.accent }}>{u.picks}</b>
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {!q && matched.length > PICK_ROWS_INITIAL && (
+        <div style={{ marginTop: 8 }}>
+          <button className="cs-btn-ghost" style={{ padding: "4px 14px", fontSize: 13 }} onClick={() => setExpanded((v) => !v)}>
+            {expanded ? t("stats.028") : t("stats.029", { n: matched.length })}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 試合履歴の一覧(個別・全体で共用)。月を選ぶとその月は全件、全期間は50件ずつ表示する(計算は matchHistory.js)
+function MatchHistoryTable({ matches, renderRow }) {
+  const [month, setMonth] = useState("ALL");
+  const [limit, setLimit] = useState(HIST_PAGE);
+  const { months, month: cur, list, rest, total } = historyView(matches, month, limit);
+  return (
+    <>
+      {months.length > 1 && (
+        <div style={{ marginBottom: 10 }}>
+          <SegGroup>
+            <SegBtn active={cur === "ALL"} onClick={() => setMonth("ALL")}>{t("histAll.004")} {total}</SegBtn>
+            {months.map((x) => (
+              <SegBtn key={x.key} active={cur === x.key} onClick={() => setMonth(x.key)}>
+                {new Date(x.ts).toLocaleDateString(dateLocale(), { year: "numeric", month: "short" })} {x.n}
+              </SegBtn>
+            ))}
+          </SegGroup>
+        </div>
+      )}
+      <table className="cs-table">
+        <thead><tr><th></th><th>{t("shell.027")}</th><th>{t("report.011")}</th><th>{t("report.012")}</th><th>{t("histP.006")}</th><th></th></tr></thead>
+        <tbody>{list.map(renderRow)}</tbody>
+      </table>
+      {rest > 0 && (
+        <button className="cs-btn-ghost" style={{ padding: "5px 16px", fontSize: 14, marginTop: 8 }} onClick={() => setLimit(limit + HIST_PAGE)}>
+          {t("histAll.005", { n: rest })}
+        </button>
+      )}
+    </>
+  );
+}
+
 function EmptyState({ text }) {
   return (
     <div style={{ ...cardStyle, textAlign: "center", color: theme.textFaint, padding: 32, fontSize: 15 }}>
@@ -8908,7 +9056,7 @@ function SetupScreen() {
           return (
             <div style={{ fontSize: 13, marginTop: 8 }}>
               <div>{backup.name}</div>
-              <div style={{ color: theme.textSub }}>{t("handover.001", { date: sm.date })} ・ {t("handover.002", { players: sm.players, matches: sm.matches })}</div>
+              <div style={{ color: theme.textSub }}>{t("handover.001", { date: sm.date })}{midDot()}{t("handover.002", { players: sm.players, matches: sm.matches })}</div>
               {!sm.full && <div style={{ color: theme.textSub }}>{t("handover.004")}</div>}
               <button style={{ ...btnStyle, marginTop: 8, opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={writeData}>
                 {busy ? <Loader2 className="spin" size={14} /> : t("handover.034")}

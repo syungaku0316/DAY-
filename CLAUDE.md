@@ -39,6 +39,9 @@ node src/draftList.test.mjs
 node src/appVersion.test.mjs
 node src/roleImpact.test.mjs
 node src/synergy.test.mjs
+node src/pickRate.test.mjs
+node src/champCheck.test.mjs
+node src/matchHistory.test.mjs
 
 # 5. ビルド
 npx vite build   # → dist/index.html(単一ファイル 約1.0MB)
@@ -70,8 +73,8 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 
 | ファイル | 行数 | 内容 |
 |---|---|---|
-| `src/CustomStats.jsx` | ~8150 | メイン(全UI・ロジック) |
-| `src/i18n.js` | ~2530 | 3言語辞書 **825キー**完全一致 |
+| `src/CustomStats.jsx` | ~9100 | メイン(全UI・ロジック) |
+| `src/i18n.js` | ~2960 | 3言語辞書 **966キー**完全一致。画面に直接書く括弧・区切りは `paren()` / `brackets()` / `midDot()`(日本語=全角、英韓=半角) |
 | `src/rating.js` | - | レート計算(純関数): initRoles / computeLaneUpdate / applyMatchToPlayers / recomputeAll(承認済みのみ適用)/ validateMatchEntries / patchPlayerById |
 | `src/rating.test.mjs` | - | 上記の単体テスト(現行の計算式の固定を含む) |
 | `src/lobby.js` / `src/lobby.test.mjs` | - | 2試合同時マッチングの卓分け(実力順 tier / 混ぜる mix)と、組めない時の卓間入替候補 |
@@ -81,12 +84,15 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 | `src/fearless.js` | 328 | フィアレス大会の純粋計算(ポイント検証・対戦表・ロック判定・成績)。i18n非依存、エラーはcodeで返す |
 | `src/fearless.test.mjs` | 154 | 上記のNode単体テスト |
 | `src/champNames.js` | - | チャンピオン名対訳 + champLabel/champCanonical |
+| `src/champCheck.js` / `src/champCheck.test.mjs` | - | 一覧にないチャンピオン名の検出と、元の名前の推測(純関数)。試合の報告・編集の保存前の確認で使う |
+| `src/pickRate.js` / `src/pickRate.test.mjs` | - | ピック率の集計(純関数)。承認済み `matches` から毎回計算し**DBには保存しない**。大会(cup)は含めない |
 | `src/itemEfficiency.js` | 275 | アイテム金銭効率の純粋計算 |
 | `src/itemEfficiency.test.mjs` | 247 | 上記のNode単体テスト29件 |
 | `src/scoreboardOcr.js` | 318 | KDA読み取り |
 | `src/digitTemplates.js`, `src/theme.js` | - | 数字テンプレート、22テーマ・9書体。書体は**選んだものだけ** Google Fonts を `<link>` で読み込む(`loadFontCss`、全書体の一括読込はしない) |
 | `src/pageSource.js` | - | 起動時のHTML原本(引継ぎ用HTMLの生成元)。**`main.jsx` の最初の import から動かさない** |
-| `check_shadowing.mjs` / `check_i18n.mjs` | - | 検証スクリプト |
+| `src/matchHistory.js` / `src/matchHistory.test.mjs` | - | 試合履歴の月分けと件数制限(純関数)。月を選べばその月は全件 |
+| `check_shadowing.mjs` / `check_i18n.mjs` | - | 検証スクリプト。`check_i18n` は用語の不統一(`TERMS`)・韓国語の助詞・JSXへの日本語直書き・保存値(champion / rank)の未翻訳表示も検出する |
 
 `index.html`(Viteエントリ)冒頭に FIREBASE_CONFIG と APP_CONFIG(adminPass / viewPass)。
 **PASSはクライアント側の抑止力**であり秘匿性はない。実質的な防御はURLの非公開性とFirebaseルール。
@@ -94,6 +100,7 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 ## データモデル(`customstats/` 配下)
 
 - **選手データ(players)の書き込みは必ず `updatePlayer` / `updateAllPlayers`(内部で `txPlayers` トランザクション)を使う**。手元の配列で全員分を `saveShared("players")` すると、同時に操作した他人の変更(出欠回答など)が消える
+- **試合一覧からレートを再計算する時は `matchesRef.current` を読む**(`await` の後で state の `matches` を使うと、ダイアログを開いている間に他端末が承認した試合のレートが消える)
 - 試合は報告・承認・編集の各時点で `validateMatchEntries`(5対5・チーム内ロール重複なし・同一選手重複なし)を通す
 
 - **players**: `{id, name, summonerName, rank(日本語), baseMu, honorRank, status, adjust, prefRoles, ngRoles, roles:{TOP:{mu,sigma,prof,streak}...}, wins, losses, kdaHistory:[...], otp:{role, champion}}`
@@ -105,7 +112,7 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 - **settings**: `{matchupWarnThreshold, matchupWarnLanes}` — 運用設定。session と分離
   - `matchupWarnLanes`: 格差レーン数がこれ以上で「組み直し推奨」警告(既定3)
   - `movedTo`: 移転先URL。設定時は全員に移転案内だけを表示(管理者はPASSで開ける)
-- **rankRequests** / **champions**
+- **rankRequests** / **champions**(過去の試合報告から候補入りした一覧外の名前。**自動追加は廃止**、削除のみ可)
 - **fearless**: フィアレスドラフト(ハード方式)の一時データ。`{games:[[手×20],...], draft:[手...], starts:{手番:開始時刻}, timer, roles, rolesLocked, captains}`、1手=チャンピオン正規名 / BANなしは `"-"`。手順はトーナメントドラフト順(`DRAFT_ORDER`)。確定済み試合のピックが両チーム使用不可。**試合記録・レートとは無関係**、`session` とも別ノードで「シリーズをリセット」(管理者PASS)でのみ消える。トランザクションで手数/試合数が画面とずれていたら中止。読み書きは `normFearless` / `packFearless` 経由(RTDBの空文字・疎配列対策)
   - `timer`: `{turnAt}`(稼働中) / `{remain, pausedAt}`(一時停止中) / null。1手30秒(`DRAFT_TURN_MS`)、時間切れから猶予3秒(`DRAFT_GRACE_MS`、`src/draftTimer.js`)の後に BAN→BANなし / PICK→使用可能からランダム(ロール宣言の自動確定も同じ)。猶予中は「時間切れ・猶予n秒」表示で手番の人はまだ選べる。**全端末が同じ盤面を操作するため、古い画面が1台でもいると新しい動きが効かない**: 盤面に `ver`(`FEARLESS_DATA_VER`)を付けて書き、古い画面が書いて ver が消えたら警告(`oldClientWrote`)。アプリ全体はビルドIDを `__BUILD_ID__` と `docs/version.json` に書き出し、2分ごと・画面表示時に比べて新しいバージョンの公開を知らせる全端末が自動実行を試み先着1台だけ確定(他は stale を黙殺)
   - `starts`: 各手番の時計の開始時刻。「1つ戻す」は戻した手番を元の開始時刻から継続し**持ち時間を延ばさない**(管理者の戻すのみ満タン)。再開時は停止時間分ずらす
