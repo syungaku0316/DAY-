@@ -7,7 +7,7 @@ const monthOf = (m) => {
   return `${d.getFullYear()}-${d.getMonth()}`;
 };
 
-// 戻り値: months = 新しい月から順の {key, ts(表示用), n} / month = 実際に使った月 / list = 表示する試合 / rest = まだ出していない件数
+// 戻り値: months = 新しい月から順の {key, ts(表示用), n} / years = それを年ごとにまとめた {ts(表示用), months} / month = 実際に使った月 / list = 表示する試合 / rest = まだ出していない件数
 export function historyView(matches, month, limit = HIST_PAGE) {
   const sorted = [...matches].sort((a, b) => b.timestamp - a.timestamp);
   const byMonth = new Map();
@@ -19,5 +19,12 @@ export function historyView(matches, month, limit = HIST_PAGE) {
   // 選んだ月の試合が無くなった(削除・選手の切替)ら全期間に戻す
   const cur = byMonth.has(month) ? month : "ALL";
   const list = cur === "ALL" ? sorted.slice(0, limit) : sorted.filter((m) => monthOf(m) === cur);
-  return { months: [...byMonth.values()], month: cur, list, rest: cur === "ALL" ? sorted.length - list.length : 0, total: sorted.length };
+  const months = [...byMonth.values()];
+  const years = [];
+  months.forEach((x) => {
+    const last = years[years.length - 1];
+    if (last && new Date(last.ts).getFullYear() === new Date(x.ts).getFullYear()) last.months.push(x);
+    else years.push({ ts: x.ts, months: [x] });
+  });
+  return { months, years, month: cur, list, rest: cur === "ALL" ? sorted.length - list.length : 0, total: sorted.length };
 }

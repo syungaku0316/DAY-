@@ -74,7 +74,7 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 | ファイル | 行数 | 内容 |
 |---|---|---|
 | `src/CustomStats.jsx` | ~9100 | メイン(全UI・ロジック) |
-| `src/i18n.js` | ~2960 | 3言語辞書 **966キー**完全一致。画面に直接書く括弧・区切りは `paren()` / `brackets()` / `midDot()`(日本語=全角、英韓=半角) |
+| `src/i18n.js` | ~2960 | 3言語辞書 **969キー**完全一致。画面に直接書く括弧・区切りは `paren()` / `brackets()` / `midDot()`(日本語=全角、英韓=半角) |
 | `src/rating.js` | - | レート計算(純関数): initRoles / computeLaneUpdate / applyMatchToPlayers / recomputeAll(承認済みのみ適用)/ validateMatchEntries / patchPlayerById |
 | `src/rating.test.mjs` | - | 上記の単体テスト(現行の計算式の固定を含む) |
 | `src/lobby.js` / `src/lobby.test.mjs` | - | 2試合同時マッチングの卓分け(実力順 tier / 混ぜる mix)と、組めない時の卓間入替候補 |

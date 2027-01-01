@@ -6,7 +6,7 @@ import { getDatabase, ref, onValue, set as fbSet, update as fbUpdate, remove as 
 import {
   Trophy, Swords, CheckCircle2, History, Users, UserPlus,
   Scale, Trash2, Loader2, X, UserRound, Pencil, Medal, ExternalLink, ListOrdered, Palette, Coins, RefreshCw, TrendingUp, Sparkles,
-  MessageSquare, ThumbsUp, Send, Ban, Play, Pause, Volume2, VolumeX, Flag, Shuffle, Crown, Lock, Crosshair, Handshake
+  MessageSquare, ThumbsUp, Send, Ban, Play, Pause, Volume2, VolumeX, Flag, Shuffle, Crown, Lock, Crosshair, Handshake, Database
 } from "lucide-react";
 import { computeEfficiency, PERCENT_DISPLAY_KEYS } from "./itemEfficiency.js";
 import { CHAMPSTATS, CHAMPSTATS_PATCH } from "./champStats.js";
@@ -44,10 +44,13 @@ import { BIG_GAP_PT, INSIGHT_MIN_N, matchLaneDiffs, roleImpact, pairMatrix, hasB
 // 更新履歴パネルで最初に見せる件数(残りは「過去の更新も表示」で展開)
 const CHANGELOG_SHOWN = 5;
 const CHANGELOG = [
+  { date: "2027-01-01", text: "「⑤ データベース」を「⑤ 成績データ」(順位表・個人成績・記録・ピック率・レート表)と「⑥ データベース」(ロール分析・相性ランキング・アイテム効率・ステータス成長)に分割。大会は⑦、要望は⑧に" },
+  { date: "2027-01-01", text: "試合履歴の月の絞り込みと、ピック率の「よく使う人」の回数を見やすいレイアウトに変更" },
+  { date: "2027-01-01", text: "試合を削除する前に、対象の試合を示して毎回確認するように" },
   { date: "2027-01-01", text: "管理者がダイアログを開いている間に別の端末で試合が承認されると、その試合のレートが反映されないことがある不具合を修正。英語・韓国語の翻訳と用語を見直し" },
   { date: "2027-01-01", text: "試合履歴(個別・全体)を月で絞り込めるように。直近50件より古い試合も表示・編集・削除が可能に" },
   { date: "2027-01-01", text: "試合報告・試合の編集で、チャンピオン一覧にない名前を保存前に確認するように(近い名前も提案)。誤入力が入力候補に自動追加されないように変更" },
-  { date: "2027-01-01", text: "データベースに「ピック率」タブを追加(過去の全試合からチャンピオンごとのピック率・勝率・よく使う人を集計。ロール別の表示も可)" },
+  { date: "2027-01-01", text: "成績データに「ピック率」タブを追加(過去の全試合からチャンピオンごとのピック率・勝率・よく使う人を集計。ロール別の表示も可)" },
   { date: "2026-10-27", text: "個人成績で、参加率・KDA・勝率・サイド別勝率・スコア一覧・相性・直近の調子をロールごとに見られるように(「表示するロール」)。ロール別の勝率の平均にKDA未記録の試合が入っていなかったのを修正" },
   { date: "2026-10-27", text: "データベースに「相性ランキング」を追加(味方ペアごとに、試合前のレートから予想した勝率と実際の勝率の差。ロール別・選手別にも絞り込める)。個人成績の「相性のいい味方/苦手な相手」をロール別に分けて見られるように" },
   { date: "2026-10-27", text: "ロール分析の組み合わせ表に「分析コメント」を追加(対で逆転・勝ち寄り・負け寄り・傾向・偏りなし・データ不足を定型文で表示。Discord用コピーにも入る)" },
@@ -4644,7 +4647,13 @@ export default function CustomStats() {
   };
 
   // PASS認証つき試合削除 → 全レート再計算
+  // PASSは一度入れると省略されるため、押し間違いで消えないよう対象の試合を示して毎回確認する
   const deleteMatch = async (matchId) => {
+    const target = matchesRef.current.find((m) => m.id === matchId);
+    if (!target) return;
+    const teamLine = (side) => `${sideLabel(side)}: ${target.entries.filter((e) => e.team === side).map((e) => nameOf(e.playerId)).join(", ")}`;
+    const when = new Date(target.timestamp).toLocaleString(dateLocale());
+    if (!(await themedConfirm([t("histAll.006"), "", when, teamLine("A"), teamLine("B"), "", t("histAll.003")].join("\n"), [when]))) return;
     if (!(await requireAdminPass(t("shell.018")))) return;
     const nextMatches = matchesRef.current.filter((m) => m.id !== matchId);
     setMatches(nextMatches);
@@ -6239,12 +6248,14 @@ export default function CustomStats() {
             { id: "historyPlayer", icon: History, label: t("header.019") },
             { id: "historyAll", icon: History, label: t("header.020") },
           ] },
-          { key: "database", label: t("header.021"), icon: Trophy, tabs: [
+          { key: "records", label: t("header.032"), icon: Trophy, tabs: [
             { id: "board", icon: Trophy, label: t("header.022") },
             { id: "stats", icon: UserRound, label: t("header.023") },
             { id: "records", icon: Medal, label: t("shell.014") },
             { id: "champPick", icon: Swords, label: t("pick.001") },
             { id: "rateTable", icon: ListOrdered, label: t("board.014") },
+          ] },
+          { key: "database", label: t("header.021"), icon: Database, tabs: [
             { id: "roleImpact", icon: Crosshair, label: t("roleImpact.001") },
             { id: "pairSynergy", icon: Handshake, label: t("synergy.001") },
             { id: "itemEfficiency", icon: Coins, label: t("items.001") },
@@ -8779,7 +8790,7 @@ function ChampPickTab({ matches, players, ChampIcon, onOpenPlayer }) {
       {shown.length === 0 ? <EmptyState text={t("records.024")} /> : (
         <div className="cs-scroll" style={{ overflowX: "auto" }}>
           <table className="cs-table">
-            <thead><tr><th>#</th><th>{t("shell.031")}</th><th>{t("pick.001")}</th><th>{t("pick.006")}</th><th>{t("board.006")}</th><th>{t("pick.007")}</th></tr></thead>
+            <thead><tr><th>#</th><th>{t("shell.031")}</th><th>{t("pick.001")}</th><th>{t("pick.006")}</th><th>{t("board.006")}</th><th style={{ textAlign: "left" }}>{t("pick.007")}</th></tr></thead>
             <tbody>
               {shown.map((r) => (
                 <tr key={r.name}>
@@ -8797,10 +8808,15 @@ function ChampPickTab({ matches, players, ChampIcon, onOpenPlayer }) {
                     <div style={{ fontSize: 13, color: theme.textSub }}>{r.wins}{t("board.010")}{r.picks - r.wins}{t("board.011")}</div>
                   </td>
                   <td style={{ fontSize: 14 }}>
-                    <div style={{ display: "flex", gap: "2px 12px", flexWrap: "wrap", justifyContent: "center" }}>
+                    {/* 名前の数字と回数がつながって見えないよう、1人ずつ枠で区切り回数は単位付きで出す */}
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {r.users.filter((u) => nameOf.has(u.id)).slice(0, 3).map((u) => (
-                        <span key={u.id} onClick={() => onOpenPlayer(u.id)} style={{ cursor: "pointer", whiteSpace: "nowrap" }}>
-                          {nameOf.get(u.id)} <b style={{ color: theme.accent }}>{u.picks}</b>
+                        <span key={u.id} onClick={() => onOpenPlayer(u.id)} style={{
+                          display: "inline-flex", cursor: "pointer", whiteSpace: "nowrap", lineHeight: 1.6,
+                          border: `1px solid ${theme.borderInput}`, borderRadius: 6, overflow: "hidden",
+                        }}>
+                          <span style={{ padding: "1px 8px", background: theme.surface }}>{nameOf.get(u.id)}</span>
+                          <b style={{ padding: "1px 7px", background: theme.surfaceAlt, borderLeft: `1px solid ${theme.borderInput}`, color: theme.accent, fontSize: 13 }}>{t("pick.009", { n: u.picks })}</b>
                         </span>
                       ))}
                     </div>
@@ -8826,19 +8842,24 @@ function ChampPickTab({ matches, players, ChampIcon, onOpenPlayer }) {
 function MatchHistoryTable({ matches, renderRow }) {
   const [month, setMonth] = useState("ALL");
   const [limit, setLimit] = useState(HIST_PAGE);
-  const { months, month: cur, list, rest, total } = historyView(matches, month, limit);
+  const { months, years, month: cur, list, rest, total } = historyView(matches, month, limit);
+  // 件数は月名と並べると日付(8月 21)に見えるため、単位を付けて下の段に出す
+  const chip = (key, label, n) => (
+    <SegBtn key={key} active={cur === key} onClick={() => setMonth(key)}>
+      <span style={{ display: "block", fontSize: 14, fontWeight: 700, lineHeight: 1.35 }}>{label}</span>
+      <span style={{ display: "block", fontSize: 11.5, fontWeight: 500, lineHeight: 1.35, opacity: 0.8 }}>{t("roleImpact.020", { n })}</span>
+    </SegBtn>
+  );
   return (
     <>
       {months.length > 1 && (
-        <div style={{ marginBottom: 10 }}>
-          <SegGroup>
-            <SegBtn active={cur === "ALL"} onClick={() => setMonth("ALL")}>{t("histAll.004")} {total}</SegBtn>
-            {months.map((x) => (
-              <SegBtn key={x.key} active={cur === x.key} onClick={() => setMonth(x.key)}>
-                {new Date(x.ts).toLocaleDateString(dateLocale(), { year: "numeric", month: "short" })} {x.n}
-              </SegBtn>
-            ))}
-          </SegGroup>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 16px", marginBottom: 12 }}>
+          <SegGroup>{chip("ALL", t("histAll.004"), total)}</SegGroup>
+          {years.map((y) => (
+            <SegGroup key={y.ts} label={<b style={{ fontSize: 14, color: theme.textSub }}>{new Date(y.ts).toLocaleDateString(dateLocale(), { year: "numeric" })}</b>}>
+              {y.months.map((x) => chip(x.key, new Date(x.ts).toLocaleDateString(dateLocale(), { month: "short" }), x.n))}
+            </SegGroup>
+          ))}
         </div>
       )}
       <table className="cs-table">

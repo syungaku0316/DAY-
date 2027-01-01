@@ -38,6 +38,11 @@ test("並びは新しい順。月も新しい順", () => {
 test("同じ月でも年が違えば別の月", () => {
   assert.equal(historyView([...make(2025, 8, 2), ...make(2026, 8, 3)], "ALL").months.length, 2);
 });
+test("月は年ごとにまとまり、年も月も新しい順", () => {
+  const v = historyView([...make(2025, 11, 2), ...make(2026, 1, 3), ...make(2026, 8, 4), ...make(2025, 12, 1)], "ALL");
+  assert.deepEqual(v.years.map((y) => [new Date(y.ts).getFullYear(), y.months.map((x) => x.n)]), [[2026, [4, 3]], [2025, [1, 2]]]);
+  assert.deepEqual(v.years.flatMap((y) => y.months.map((x) => x.key)), v.months.map((x) => x.key));
+});
 test("月ごとの件数の合計は全試合数と一致し、どの試合もどこかの月で見られる", () => {
   const v = historyView(many, "ALL");
   const seen = new Set(v.months.flatMap((x) => historyView(many, x.key).list.map((m) => m.id)));
@@ -50,7 +55,7 @@ test("選んでいた月の試合が無くなったら全期間に戻る", () =>
   assert.equal(v.list.length, 3);
 });
 test("空でも落ちない。元の配列を並べ替えない", () => {
-  assert.deepEqual(historyView([], "ALL"), { months: [], month: "ALL", list: [], rest: 0, total: 0 });
+  assert.deepEqual(historyView([], "ALL"), { months: [], years: [], month: "ALL", list: [], rest: 0, total: 0 });
   const src = make(2026, 8, 3);
   const ids = src.map((m) => m.id);
   historyView(src, "ALL");
