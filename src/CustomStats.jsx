@@ -6,7 +6,7 @@ import { getDatabase, ref, onValue, set as fbSet, update as fbUpdate, remove as 
 import {
   Trophy, Swords, CheckCircle2, History, Users, UserPlus,
   Scale, Trash2, Loader2, X, UserRound, Pencil, Medal, ExternalLink, ListOrdered, Palette, Coins, RefreshCw, TrendingUp, Sparkles,
-  MessageSquare, ThumbsUp, Send, Ban, Play, Pause, Volume2, VolumeX, Flag, Shuffle, Crown, Lock, Crosshair, Handshake, Database
+  MessageSquare, ThumbsUp, Send, Ban, Play, Pause, Volume2, VolumeX, Flag, Shuffle, Crown, Lock, Crosshair, Handshake, Database, Eye
 } from "lucide-react";
 import { computeEfficiency, PERCENT_DISPLAY_KEYS } from "./itemEfficiency.js";
 import { CHAMPSTATS, CHAMPSTATS_PATCH } from "./champStats.js";
@@ -18,6 +18,8 @@ import { computePickRates, sortPickRates, PICK_WR_MIN } from "./pickRate.js";
 import { unknownChamps, suggestChamp } from "./champCheck.js";
 import { historyView, HIST_PAGE } from "./matchHistory.js";
 import { FEARLESS_DATA_VER, isNewDeploy, oldClientWrote } from "./appVersion.js";
+import { MATCHUP_WARN_DEFAULT, MATCHUP_LANES_DEFAULT, statusRank, pickSeatsFairly, bestBalancedSplit } from "./balance.js";
+import { planVsObserver, isObserver } from "./vsObserver.js";
 import { splitIntoLobbies, lobbySwapCandidates, remainingPool, pinMatchOf, isPinnedFor, poolForMatch, splitWithPins, pinChangeClears, pinIssues } from "./lobby.js";
 import {
   MU0, SIGMA_RATED, SIGMA_UNRANKED, SIGMA_FLOOR, BETA, TAU, K_SCALE, STREAK_STEP, STREAK_MAX_MULT, STREAK_MIN_MULT,
@@ -44,6 +46,7 @@ import { BIG_GAP_PT, INSIGHT_MIN_N, matchLaneDiffs, roleImpact, pairMatrix, hasB
 // 更新履歴パネルで最初に見せる件数(残りは「過去の更新も表示」で展開)
 const CHANGELOG_SHOWN = 5;
 const CHANGELOG = [
+  { date: "2027-01-01", text: "マッチングに「VSオブザーバー」を追加。片方のチームをオブザーバー、もう片方を一般の選手で固めて自動で組める(オブザーバーが5人未満の時は一般の選手で補充)。オブザーバーのタグは「選手一覧」の目のマークで付け外し(管理者PASS)" },
   { date: "2027-01-01", text: "テーマカラーに緑系の「翡翠」と赤いダークテーマの「深紅」を追加し、ほかと似ていた紅葉と鈍色を廃止(使っていた端末は桜・空色に切り替わります)" },
   { date: "2027-01-01", text: "テーマカラーを22種から12種に整理して色の順に並べ替え、橙・紅葉・ダークなどの配色を見やすく調整。廃止したテーマを使っていた端末は近い色のテーマに切り替わります" },
   { date: "2027-01-01", text: "表示設定のテーマカラーと書体の名前が、英語・韓国語でも日本語のままだったのを修正" },
@@ -164,7 +167,6 @@ const isClassicChamp = (ch) =>
 
 // 対面(同ロール)のμ差がこの値以上なら「格差マッチアップ」として警告する(pt)。
 // 編成はブロックせず注意喚起のみ。管理者が設定画面から変更でき、全端末で共有される。
-const MATCHUP_WARN_DEFAULT = 15;
 const MATCHUP_WARN_MIN = 5;
 const MATCHUP_WARN_MAX = 60;
 const clampMatchupWarn = (v) => {
@@ -175,7 +177,6 @@ const clampMatchupWarn = (v) => {
 
 // 格差マッチアップのレーン数がこの値以上なら「組み直し推奨」まで強めて警告する(レーン数)。
 // 管理者が設定画面から変更でき、全端末で共有される。
-const MATCHUP_LANES_DEFAULT = 3;
 const MATCHUP_LANES_MIN = 1;
 const MATCHUP_LANES_MAX = 5;
 const clampMatchupLanes = (v) => {
@@ -274,8 +275,6 @@ const ITEM_TIERS = [
   { key: "ALL", labelKey: "items.004" }, { key: "base", labelKey: "items.005" },
   { key: "epic", labelKey: "items.006" }, { key: "legendary", labelKey: "items.007" },
 ];
-// status: active/rest(2値) + adjust: boolean(調整枠、休みと併存可)
-const statusRank = (p) => (p.status === "rest" ? 2 : p.adjust ? 1 : 0);
 // チームA=ブルーサイド / チームB=レッドサイド
 const sideLabel = (side) => (side === "A" ? t("report.011") : t("report.012"));
 // 報告者名が空の時の保存値(DBは日本語)。表示だけ翻訳する
@@ -559,189 +558,6 @@ function teamWinProb(teamAPlayers, teamBPlayers) {
   const V = adjSigma2(teamAPlayers) + adjSigma2(teamBPlayers) + 10 * BETA * BETA;
   return 1 / (1 + Math.exp((MB - MA) / Math.sqrt(V)));
 }
-
-function combinations(arr, k) {
-  const res = [];
-  const rec = (start, combo) => {
-    if (combo.length === k) { res.push([...combo]); return; }
-    for (let i = start; i < arr.length; i++) {
-      combo.push(arr[i]); rec(i + 1, combo); combo.pop();
-    }
-  };
-  rec(0, []);
-  return res;
-}
-
-function permutations(arr, k) {
-  const res = [];
-  const rec = (perm, used) => {
-    if (perm.length === k) { res.push([...perm]); return; }
-    for (let i = 0; i < arr.length; i++) {
-      if (used.has(i)) continue;
-      used.add(i); perm.push(arr[i]);
-      rec(perm, used);
-      perm.pop(); used.delete(i);
-    }
-  };
-  rec([], new Set());
-  return res;
-}
-
-// チーム分け最適化:
-// 1. 両チーム合計レート差の最小化(最優先)
-// 2. 同ロール対面のレート差合計の最小化
-// 3. 得意ロール配置度(合計μ)の最大化
-// を balanceScore = teamDiff + 0.5*laneDiff - 0.05*total で統合し全探索。
-// 格差対策: 対面μ差が警告しきい値以上のレーンを「格差レーン」とし、
-//   ① 格差レーン数が組み直し推奨ライン(laneLimit)に達する編成は希望ロールより優先して回避
-//   ② それ未満は 格差1レーン=GAP_LANE_COST+しきい値超過分 と 希望1件=PREF_HIT_VALUE を天秤にかける
-// (希望を絶対優先にすると格差が放置されやすく、1ロール申告が重なると格差マッチが常態化したため)
-const GAP_LANE_COST = 10;
-const PREF_HIT_VALUE = 30;
-const ROLE_ORDER = { TOP: 0, JG: 1, MID: 2, ADC: 3, SUP: 4 };
-
-function validPerms(team) {
-  const k = team.length;
-  const perms = permutations(ROLES, k);
-  return perms.filter((perm) =>
-    team.every((p, i) => (!p.lockedRole || p.lockedRole === perm[i]) && !(p.ngRoles && p.ngRoles.includes(perm[i])))
-  );
-}
-
-// 参加回数(+状態)が同数のグループ内でのみ、希望ロールのカバレッジを優先して必要人数を選出する。
-// (1試合目など全員が同数の場合、キュー順=登録順で機械的に切ると意味がないため、
-//  同数タイの範囲でのみチーム構成の質(希望ロールの充足)を優先する。参加回数自体の優先順位は変えない)
-function pickByRoleCoverage(tier, need, alreadySelected) {
-  const coverage = {};
-  ROLES.forEach((r) => { coverage[r] = 0; });
-  alreadySelected.forEach((p) => (p.prefRoles || []).forEach((r) => { coverage[r] = (coverage[r] || 0) + 1; }));
-  const remaining = [...tier];
-  const picked = [];
-  for (let k = 0; k < need && remaining.length; k++) {
-    let bestIdx = 0, bestScore = Infinity;
-    remaining.forEach((p, idx) => {
-      // 希望ロールがあればその中で最もカバレッジが低いロールのスコアを採用(埋まっていない希望ロールを優先)
-      // 希望ロールなし(フレキシブル)はNGロールを除いた全ロールを対象に評価(汎用性の高さを活かして穴埋めに使う)
-      const flexRoles = ROLES.filter((r) => !(p.ngRoles || []).includes(r));
-      const prefs = (p.prefRoles && p.prefRoles.length ? p.prefRoles : flexRoles.length ? flexRoles : ROLES);
-      const score = Math.min(...prefs.map((r) => coverage[r] ?? 0));
-      const cur = remaining[bestIdx];
-      // 同点タイブレークはレートの低い人を優先(先に確定枠を確保させる)。
-      // レートの高い人を先に処理すると、後回しになった低レート層の選択肢が
-      // 相対的に狭まりやすく、ゲーム体験への影響が大きいため。
-      if (score < bestScore || (score === bestScore && (p.baseMu ?? 0) < (cur.baseMu ?? 0))) {
-        bestScore = score; bestIdx = idx;
-      }
-    });
-    const chosen = remaining.splice(bestIdx, 1)[0];
-    (chosen.prefRoles && chosen.prefRoles.length ? chosen.prefRoles : ROLES).forEach((r) => { coverage[r] = (coverage[r] || 0) + 1; });
-    picked.push(chosen);
-  }
-  return picked;
-}
-
-// pool から need 人を選出する。状態(アクティブ/調整枠/休み)→参加回数の順にtier分けし、
-// tierを人数の少ない順に丸ごと採用。定員に収まらない境界tier(=同数タイ)だけ pickByRoleCoverage で選ぶ。
-// baseline: 既に確定済みの選手(手動固定枠など)。役割カバレッジの計算に含めるが選出結果には含めない。
-function pickSeatsFairly(pool, need, todayCounts, baseline = []) {
-  const tierKey = (p) => `${statusRank(p)}_${todayCounts[p.id] || 0}`;
-  const sorted = [...pool].sort((a, b) =>
-    statusRank(a) - statusRank(b) || (todayCounts[a.id] || 0) - (todayCounts[b.id] || 0));
-  const selected = [];
-  let i = 0;
-  while (i < sorted.length && selected.length < need) {
-    const key = tierKey(sorted[i]);
-    let j = i;
-    while (j < sorted.length && tierKey(sorted[j]) === key) j++;
-    const tier = sorted.slice(i, j);
-    const remain = need - selected.length;
-    if (tier.length <= remain) {
-      selected.push(...tier);
-    } else {
-      selected.push(...pickByRoleCoverage(tier, remain, [...baseline, ...selected]));
-    }
-    i = j;
-  }
-  return selected;
-}
-
-function bestBalancedSplit(players, gapTh = MATCHUP_WARN_DEFAULT, laneLimit = MATCHUP_LANES_DEFAULT) {
-  const n = players.length;
-  if (n < 2 || n > 10) return null;
-  const half = Math.floor(n / 2);
-  let best = null;
-  const idx = players.map((_, i) => i);
-
-  // チームごとの割当候補を事前計算(sum/lane/prefHits)し、A×B結合を軽量化
-  const evalTeam = (team) => {
-    const perms = validPerms(team);
-    const out = [];
-    for (const perm of perms) {
-      let sum = 0, hits = 0, ngHits = 0;
-      const lane = [NaN, NaN, NaN, NaN, NaN];
-      for (let i = 0; i < team.length; i++) {
-        const p = team[i];
-        const role = perm[i];
-        const m = toTenths(p.roles[role].mu); // 表示値(0.1pt単位の整数)。表示の「計」「レート差」と一致させる
-        sum += m;
-        lane[ROLE_ORDER[role]] = m;
-        if (p.prefRoles && p.prefRoles.length && p.prefRoles.includes(role)) hits++;
-        if (p.ngRoles && p.ngRoles.length && p.ngRoles.includes(role)) ngHits++;
-      }
-      out.push({ perm, sum, lane, hits, ngHits });
-    }
-    return out;
-  };
-
-  combinations(idx, half).forEach((combo) => {
-    const setA = new Set(combo);
-    for (let i = 0; i < players.length; i++) {
-      const lt = players[i].lockedTeam;
-      if (lt === "A" && !setA.has(i)) return;
-      if (lt === "B" && setA.has(i)) return;
-    }
-    const teamA = players.filter((_, i) => setA.has(i));
-    const teamB = players.filter((_, i) => !setA.has(i));
-    const evA = evalTeam(teamA);
-    const evB = evalTeam(teamB);
-    if (!evA.length || !evB.length) return;
-
-    for (const a of evA) {
-      for (const b of evB) {
-        // sum / lane は0.1pt単位の整数。スコアは従来どおりpt単位に戻して計算する
-        const teamDiff = Math.abs(a.sum - b.sum) / 10;
-        const th10 = toTenths(gapTh);
-        let laneDiff = 0, gapLanes = 0, gapExcess = 0;
-        for (let r = 0; r < 5; r++) {
-          const x = a.lane[r], y = b.lane[r];
-          if (x !== x || y !== y) continue; // NaNチェック(片側欠員レーン)
-          const g10 = Math.abs(x - y);
-          laneDiff += g10 / 10;
-          if (g10 >= th10) { gapLanes++; gapExcess += (g10 - th10) / 10; }
-        }
-        const balanceScore = teamDiff + 0.5 * laneDiff - 0.05 * (a.sum + b.sum) / 10;
-        const gapOver = Math.max(0, gapLanes - (laneLimit - 1)); // 組み直し推奨ラインに達した分
-        const hits = a.hits + b.hits;
-        // 段階的優先順位: ①NGレーン回避 → ②組み直し推奨ラインの格差回避 → ③希望充足と格差・バランスの加重和
-        const score = (a.ngHits + b.ngHits) * 1e9 + gapOver * 1e7
-          + balanceScore + GAP_LANE_COST * gapLanes + gapExcess - PREF_HIT_VALUE * hits;
-        if (!best || score < best.score) {
-          best = { score, diff: teamDiff, laneDiff, gapLanes, gapOver, prefHits: hits, ngHits: a.ngHits + b.ngHits, _A: { team: teamA, perm: a.perm }, _B: { team: teamB, perm: b.perm } };
-        }
-      }
-    }
-  });
-
-  if (!best) return null;
-  const mk = ({ team, perm }) => team
-    .map((p, i) => ({ id: p.id, name: p.name, role: perm[i], mu: p.roles[perm[i]].mu, wanted: !!(p.prefRoles && p.prefRoles.includes(perm[i])), isNg: !!(p.ngRoles && p.ngRoles.includes(perm[i])) }))
-    .sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role]);
-  best.teamA = mk(best._A);
-  best.teamB = mk(best._B);
-  delete best._A; delete best._B;
-  return best;
-}
-
 
 /* --------------------------- storage (Firebase RTDB) --------------------------- */
 
@@ -4180,6 +3996,18 @@ function ProfBadge({ prof, plain }) {
   return <span style={{ color: plain ? "inherit" : colors[prof], fontWeight: 700 }}>{prof}</span>;
 }
 
+// オブザーバータグの印。label を渡すとその文言で出す(編成結果の「補充」など)
+// icon は幅のない所(参加待機列)用で、目のマークだけを出す
+function ObserverBadge({ label = null, title = undefined, muted = false, icon = false }) {
+  const color = muted ? theme.textSub : theme.accent;
+  if (icon) return <span title={t("observer.001")} style={{ display: "inline-flex", color, flexShrink: 0 }}><Eye size={14} aria-label={t("observer.001")} /></span>;
+  return (
+    <span title={title} style={{ display: "inline-flex", alignItems: "center", gap: 3, verticalAlign: "middle", whiteSpace: "nowrap", flexShrink: 0, fontSize: 11, fontWeight: 700, color, border: `1px solid ${color}`, borderRadius: 10, padding: "0 6px" }}>
+      {!muted && <Eye size={11} />}{label || t("observer.001")}
+    </span>
+  );
+}
+
 /* --------------------------- main app --------------------------- */
 export default function CustomStats() {
   const [tab, setTab] = useState("attendance");
@@ -4236,6 +4064,9 @@ export default function CustomStats() {
   // 2試合同時の卓の分け方(tier=実力順 / mix=混ぜる)。操作する人の端末ごとに覚える
   const [lobbyMode, setLobbyModeState] = useState(() => { try { return localStorage.getItem("crl-lobby-mode") === "mix" ? "mix" : "tier"; } catch { return "tier"; } });
   const setLobbyMode = (m) => { setLobbyModeState(m); try { localStorage.setItem("crl-lobby-mode", m); } catch {} };
+  // VSオブザーバー: オブザーバー側のサイド(端末ごとに記憶)
+  const [observerSide, setObserverSideState] = useState(() => { try { return localStorage.getItem("crl-observer-side") === "B" ? "B" : "A"; } catch { return "A"; } });
+  const setObserverSide = (v) => { setObserverSideState(v); try { localStorage.setItem("crl-observer-side", v); } catch {} };
   const [scoutLobby, setScoutLobby] = useState(0); // マルチサーチで表示中の試合(2試合同時のとき)
   const [pinMatch, setPinMatch] = useState(1); // レーン固定・対面指定で新しく固定する時の対象試合(1/2)
   // 運用設定(全端末共有・管理者PASSで変更)。customstats/settings を購読する。
@@ -5015,6 +4846,18 @@ export default function CustomStats() {
   const setParticipation = async (id, mode) => {
     await updatePlayer(id, (p) => ({ ...p, status: mode === "rest" ? "rest" : "active", adjust: mode === "adjust", respondedAt: Date.now() }));
   };
+  // オブザーバータグの付け外し(管理者のみ)。VSオブザーバーの編成で片方のチームに固める選手の目印
+  const toggleObserver = async (id) => {
+    const p = players.find((x) => x.id === id);
+    if (!p) return;
+    const on = !p.observer;
+    if (!(await requireAdminPass(t(on ? "observer.004" : "observer.005", { name: p.name })))) return;
+    await updatePlayer(id, (x) => {
+      const np = { ...x };
+      if (on) np.observer = true; else delete np.observer;
+      return np;
+    });
+  };
   const saveMyAvailability = async (id, form) => {
     await updatePlayer(id, (p) => ({ ...p, availFrom: form.from.trim(), availTo: form.to.trim(), memo: form.memo.trim(), respondedAt: Date.now() }));
   };
@@ -5270,6 +5113,10 @@ export default function CustomStats() {
     isNg: !!(p.ngRoles || []).includes(role),
   });
 
+  // VSオブザーバーの編成で、team の枠の outP を inP に替えるとオブザーバー側に一般の選手が増える時の注意書き(確認に添える)
+  const observerMixNote = (res, team, outP, inP) =>
+    (res.vsObserver?.side === team && isObserver(outP) && !isObserver(inP) ? [t("observer.023")] : []);
+
   // チーム分け結果のスロット(チーム×ロール)間で選手を入替える(手動微調整)。
   // ロールは各スロットに固定のまま、そこに座る選手だけが入れ替わる。
   const handleSlotTap = async (li, team, idx) => {
@@ -5299,7 +5146,8 @@ export default function CustomStats() {
     }
 
     // 暴発防止の確認ダイアログ(NGブロック判定より後・実際の入替処理より前)
-    if (!(await themedConfirm(t("shell.083", { name1: pA.name, role1: roleA, name2: pB.name, role2: roleB }), [pA.name, pB.name]))) {
+    const mixNote = swapSel.team === team ? [] : [...observerMixNote(res, swapSel.team, pA, pB), ...observerMixNote(res, team, pB, pA)];
+    if (!(await themedConfirm([t("shell.083", { name1: pA.name, role1: roleA, name2: pB.name, role2: roleB }), ...mixNote].join("\n"), [pA.name, pB.name]))) {
       setSwapSel(null);
       return;
     }
@@ -5334,7 +5182,7 @@ export default function CustomStats() {
       themedAlert(t("shell.085", { name: inPlayer.name, role }), [inPlayer.name, role]);
       return;
     }
-    if (!(await themedConfirm(t("shell.084", { out: outPlayer ? outPlayer.name : "-", in: inPlayer.name, role }), [outPlayer ? outPlayer.name : "", inPlayer.name, role]))) return;
+    if (!(await themedConfirm([t("shell.084", { out: outPlayer ? outPlayer.name : "-", in: inPlayer.name, role }), ...observerMixNote(res, swapSel.team, outPlayer, inPlayer)].join("\n"), [outPlayer ? outPlayer.name : "", inPlayer.name, role]))) return;
     if (!(await requireAdminPass(t("balance.059")))) return;
 
     const prevRoles = new Set(matchupGaps(res, players, matchupThreshold).map((g) => g.role));
@@ -5441,18 +5289,60 @@ export default function CustomStats() {
     await saveSession(nextSession);
     await notifyMatchupGaps(result);
   };
+  const pinIssueText = (e) => (e.code === "tooMany" ? t("balance.062")
+    : e.code === "laneDup" ? t("balance.061", { team: sideLabel(e.team), role: e.role })
+      : e.code === "teamOver" ? t("balance.113", { team: sideLabel(e.team), n: e.n })
+        : t("balance.114", { role: e.role, n: e.n }));
   // 試合 matchList の固定に組めない指定があれば原因を表示して false(汎用の「割当不能」にしないため)
   const checkPins = async (pool, matchList) => {
     const prefOf = (p) => (session.prefs || {})[p.id] || {};
     const errs = matchList.flatMap((m) => pinIssues(pool, prefOf, m));
     if (!errs.length) return true;
-    const text = (e) => (e.code === "tooMany" ? t("balance.062")
-      : e.code === "laneDup" ? t("balance.061", { team: sideLabel(e.team), role: e.role })
-        : e.code === "teamOver" ? t("balance.113", { team: sideLabel(e.team), n: e.n })
-          : t("balance.114", { role: e.role, n: e.n }));
     const withMatch = matchList.length > 1 || matchList[0] === 2;
-    await themedAlert(errs.map((e) => (withMatch ? `${t("balance.103", { n: e.match })}: ` : "") + text(e)).join("\n"));
+    await themedAlert(errs.map((e) => (withMatch ? `${t("balance.103", { n: e.match })}: ` : "") + pinIssueText(e)).join("\n"));
     return false;
+  };
+  // VSオブザーバーが組めない理由(planVsObserver の戻り値)を文言にする
+  const observerIssueText = (e) => {
+    const list = (arr) => (arr || []).join(midDot().trim());
+    const names = list(e.names), team = e.team && sideLabel(e.team);
+    if (e.code === "noObserver") return t("observer.011");
+    if (e.code === "fewGeneral") return t("observer.012", { need: e.need, n: e.n });
+    if (e.code === "observerWrongSide") return t("observer.013", { names, team });
+    if (e.code === "generalWrongSide") return t("observer.014", { names, team, max: e.max });
+    if (e.code === "observerPinOver") return t("observer.015", { n: e.n });
+    if (e.code === "generalPinOver") return t("observer.016", { n: e.n, max: e.max });
+    if (e.code === "pins") return e.issues.map(pinIssueText).join("\n");
+    if (e.code === "pinBlocked") return t("observer.017", { names });
+    if (e.shortage) return t(e.code === "observerRoles" ? "observer.018" : "observer.022", { roles: list(e.shortage.roles), n: e.shortage.n });
+    if (e.overlap) return t(e.overlap.roles.length ? "observer.019" : "observer.020", { names: list(e.overlap.names), roles: list(e.overlap.roles) });
+    return t("shell.060");
+  };
+  // VSオブザーバー: 片方のチームをオブザーバーで固めた第1試合を組む(計算は vsObserver.js)。
+  // 5人未満なら一般の選手で補う。5人以上いてもNGレーンで埋められない時は、理由を見せて補うかを確認する
+  const autoAssignObserver = async () => {
+    if (!(await requireAdminPass(t("observer.008")))) return;
+    const pool = poolForMatch(players, session.prefs, 1, []);
+    const build = (fill) => planVsObserver({
+      pool, prefOf: (p) => (session.prefs || {})[p.id] || {}, side: observerSide, counts: todayCounts,
+      gapTh: matchupThreshold, laneLimit: matchupLaneLimit, fill,
+    });
+    let plan = build(false);
+    if (plan.code === "observerRoles") {
+      const reason = observerIssueText(plan);
+      const filled = build(true);
+      if (!filled.ok) { await themedAlert([...new Set([reason, observerIssueText(filled)])].join("\n")); return; }
+      if (!(await themedConfirm([reason, "", t("observer.021", { n: 5 - filled.observers })].join("\n")))) return;
+      plan = filled;
+    }
+    if (!plan.ok) { await themedAlert(observerIssueText(plan)); return; }
+    setSwapSel(null);
+    setBalanceResult(plan.result);
+    setBalanceResult2(null);
+    const nextSession = { ...session, roster: plan.seated.map((p) => p.id), resetAt: session.resetAt || 0, balance: plan.result, balance2: null };
+    setSession(nextSession);
+    await saveSession(nextSession);
+    await notifyMatchupGaps(plan.result);
   };
   // 2試合同時の自動編成: 参加回数の少ない順に20人を選び、卓の分け方(実力順/混ぜる)で10人ずつに分けてから、
   // 各卓を1試合のときと同じ方法でチーム分けする。レーン固定・対面指定(事前固定)は使わない
@@ -5730,6 +5620,7 @@ export default function CustomStats() {
     if (playerFilter === "active") arr = arr.filter((p) => p.status !== "rest" && !p.adjust);
     else if (playerFilter === "rest") arr = arr.filter((p) => p.status === "rest");
     else if (playerFilter === "adjust") arr = arr.filter((p) => p.adjust);
+    else if (playerFilter === "observer") arr = arr.filter(isObserver);
     else if (playerFilter === "noResponse") arr = arr.filter(isStaleResponse);
     // 休み/調整枠のON・OFFで並び順が変わるとカードが移動して操作しづらいため、
     // 状態(statusRank)は並び替えに使わない。選択中のソート基準のみで決まる固定順。
@@ -5840,7 +5731,7 @@ export default function CustomStats() {
                         style={{ padding: "10px 18px", fontSize: 16, fontWeight: 700, opacity: ng ? 0.4 : 1,
                           borderColor: ng ? theme.borderInput : theme.accent }}
                         onClick={() => handleSubstitute(p.id)}>
-                        {p.name}{ng ? " (NG)" : ""}
+                        {p.name}{ng ? " (NG)" : ""}{isObserver(p) && <> <ObserverBadge /></>}
                       </button>
                     );
                   })}
@@ -5859,18 +5750,23 @@ export default function CustomStats() {
           {["A", "B"].map((side) => {
             const color = side === "A" ? theme.sideA : theme.sideB;
             const list = side === "A" ? res.teamA : res.teamB;
+            const obsSide = res.vsObserver?.side === side;
             return (
               <div key={side} style={{ ...cardStyle, borderColor: color }}>
                 <div style={{ color, fontWeight: 700, marginBottom: 10, fontSize: 16 }}>
                   {sideLabel(side)} <span style={{ fontWeight: 400, color: theme.textFaint, fontSize: 14 }}>{t("balance.033")}{fmtTenths(fxTeamSum10(list, players))}</span>
+                  {obsSide && <> <ObserverBadge label={t("observer.007")} /></>}
                 </div>
                 {list.map((bp, idx) => {
                   const gapWarn = warns.find((w) => w.role === bp.role) || null;
+                  const p = players.find((x) => x.id === bp.id);
+                  // オブザーバー側では補充の人だけ、それ以外ではオブザーバーの人に印を付ける(タグの変更・手動の入替にも追従)
+                  const obsBadge = obsSide ? (p && !isObserver(p) && <ObserverBadge muted label={t("observer.002")} title={t("observer.003")} />) : isObserver(p) && <ObserverBadge />;
                   return (
-                    <PlayerSlotCard key={idx} p={players.find((x) => x.id === bp.id)} role={bp.role} name={bp.name} mu={slotLiveMu(bp, players)}
+                    <PlayerSlotCard key={idx} p={p} role={bp.role} name={bp.name} mu={slotLiveMu(bp, players)}
                       ChampIcon={ChampIcon} onClick={() => handleSlotTap(li, side, idx)}
                       selected={!!(mySel && mySel.team === side && mySel.idx === idx)} warnLeft={!!gapWarn}
-                      badges={gapWarn && <span title={t("balance.076")} style={{ color: theme.teamB, fontWeight: 700, fontSize: 13, marginLeft: 6 }}>⚠ {t("balance.078", { diff: gapWarn.diff.toFixed(1) })}</span>} />
+                      badges={<>{obsBadge && <> {obsBadge}</>}{gapWarn && <span title={t("balance.076")} style={{ color: theme.teamB, fontWeight: 700, fontSize: 13, marginLeft: 6 }}>⚠ {t("balance.078", { diff: gapWarn.diff.toFixed(1) })}</span>}</>} />
                   );
                 })}
               </div>
@@ -5940,17 +5836,19 @@ export default function CustomStats() {
         </div>
         <button className="cs-btn-ghost" style={{ marginTop: 12, marginRight: 8 }}
           onClick={async () => {
-            const line = (p) => `${p.role.padEnd(3)} ${p.name}`;
+            const vs = res.vsObserver?.side;
+            const fillIn = (side, x) => vs === side && !isObserver(players.find((p) => p.id === x.id)); // オブザーバー側に補充で入った一般の選手
+            const line = (side) => (p) => `${p.role.padEnd(3)} ${p.name}${fillIn(side, p) ? "(補充)" : ""}`;
             const banText = (side) => banProtectList(li, side).map((o) => (o.otpOf ? `${o.champ}(OTP)` : o.champ)).join("、");
             const banLines = [];
             if (banText("A")) banLines.push(`ブルー: ${banText("A")}`);
             if (banText("B")) banLines.push(`レッド: ${banText("B")}`);
             const txt = [
-              two ? `【チーム分け 第${li + 1}試合】` : "【チーム分け】",
-              `■ ブルーサイド（計${fmtTenths(fxTeamSum10(res.teamA, players))}）`,
-              ...res.teamA.map(line),
-              `■ レッドサイド（計${fmtTenths(fxTeamSum10(res.teamB, players))}）`,
-              ...res.teamB.map(line),
+              `【チーム分け${two ? ` 第${li + 1}試合` : ""}${vs ? " VSオブザーバー" : ""}】`,
+              `■ ブルーサイド${vs === "A" ? " オブザーバー側" : ""}（計${fmtTenths(fxTeamSum10(res.teamA, players))}）`,
+              ...res.teamA.map(line("A")),
+              `■ レッドサイド${vs === "B" ? " オブザーバー側" : ""}（計${fmtTenths(fxTeamSum10(res.teamB, players))}）`,
+              ...res.teamB.map(line("B")),
               `レート差: ${fxShownTeamDiff(res, players)}`,
               ...(banLines.length ? ["", "── バン保護 ──", ...banLines] : []),
             ].join("\n");
@@ -7865,6 +7763,32 @@ export default function CustomStats() {
                   </div>
                 );
               })()}
+              {(() => {
+                // VSオブザーバー: 第2試合に固定した人を除いた出席者から組む
+                const pool = poolForMatch(players, session.prefs, 1, []);
+                const obsN = pool.filter(isObserver).length, genN = pool.length - obsN;
+                const need = 10 - Math.min(5, obsN);
+                const blocked = !obsN ? t("observer.011") : genN < need ? t("observer.012", { need, n: genN }) : "";
+                const chip = (on, color) => ({ padding: "4px 12px", fontSize: 13, whiteSpace: "nowrap", borderColor: on ? color : theme.borderInput, color: on ? color : theme.textSub, fontWeight: on ? 700 : 400 });
+                return (
+                  <div style={{ flex: "1 1 100%", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: `1px solid ${theme.borderTable}`, paddingTop: 10 }}>
+                    <span style={{ fontSize: 13, color: theme.textSub, fontWeight: 700 }}>{t("observer.007")}</span>
+                    <span style={{ display: "inline-flex", gap: 8 }}>
+                      {["A", "B"].map((side) => (
+                        <button key={side} className="cs-btn-ghost" style={chip(observerSide === side, side === "A" ? theme.sideA : theme.sideB)} onClick={() => setObserverSide(side)}>{sideLabel(side)}</button>
+                      ))}
+                    </span>
+                    <button className="cs-btn" disabled={!!blocked} title={blocked || undefined}
+                      style={{ padding: "8px 18px", fontSize: 14, marginLeft: "auto", opacity: blocked ? 0.5 : 1 }} onClick={autoAssignObserver}>
+                      {t("observer.008")}
+                    </button>
+                    <div style={{ flex: "1 1 100%", fontSize: 12, color: theme.textFaint }}>
+                      {t("observer.010", { n: obsN, m: genN })}
+                      <div>{blocked || t("observer.009")}</div>
+                    </div>
+                  </div>
+                );
+              })()}
               {balanceResult && balanceResult.teamA && (() => {
                 const restCount = poolForMatch(players, session.prefs, 2, [balanceResult]).length; // 第2試合の候補(第1試合の出場者・第1試合の固定を除く)
                 return (
@@ -7913,7 +7837,7 @@ export default function CustomStats() {
                         const pf = prefsMap[p.id] || {};
                         return (
                           <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: `1px solid ${theme.borderTable}`, paddingBottom: 6 }}>
-                            <span style={{ fontSize: 15, fontWeight: 700, minWidth: 80 }}>{p.name}</span>
+                            <span style={{ fontSize: 15, fontWeight: 700, minWidth: 80 }}>{p.name}{isObserver(p) && <> <ObserverBadge /></>}</span>
                             <select className="cs-input" style={{ padding: "4px 6px", fontSize: 13, borderColor: pinMatchOf(pf) === 2 ? theme.accent : undefined }} value={pinMatchOf(pf)}
                               onChange={(e) => setLockPref(p.id, { match: Number(e.target.value) })}>
                               {[1, 2].map((n) => <option key={n} value={n}>{t("balance.103", { n })}</option>)}
@@ -8063,6 +7987,7 @@ export default function CustomStats() {
               <div style={{ fontSize: 11.5, color: theme.textFaint }}>
                 {(p.prefRoles || []).length ? p.prefRoles.map((r) => `★${r}`).join(" ") : "-"}
               </div>
+              {isObserver(p) && <div><ObserverBadge /></div>}
             </div>
             <div className="cs-prose" style={{ fontSize: 12, color: theme.textSub, textAlign: "right" }}>
               {rightText(p, colKey)}
@@ -8112,7 +8037,7 @@ export default function CustomStats() {
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: 17 }}>{myPlayer.name}</div>
+                    <div style={{ fontWeight: 700, fontSize: 17 }}>{myPlayer.name}{isObserver(myPlayer) && <> <ObserverBadge /></>}</div>
                     <div style={{ fontSize: 13, color: theme.textSub }}>{rankLabel(myPlayer.rank)}{midDot()}{t("stats.004")} {myPlayer.wins}{t("board.010")}{myPlayer.losses}{t("board.011")}</div>
                   </div>
                   <button className="cs-btn-ghost" style={{ padding: "3px 10px", fontSize: 13, marginLeft: "auto" }} onClick={() => setMyPickerOpen(true)}>{t("attend.030")}</button>
@@ -8383,6 +8308,7 @@ export default function CustomStats() {
                       <span style={{ fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }} title={p.name}>
                         {p.name}{p.adjust && <span style={{ fontSize: 11.5, color: theme.accent, marginLeft: 5 }}>{t("queue.003")}</span>}
                       </span>
+                      {isObserver(p) && <ObserverBadge icon />}
                       <span style={{ fontSize: 13, color: theme.textSub, flexShrink: 0 }}>{t("balance.009")} {todayCounts[p.id] || 0} {t("scoutMulti.006")}</span>
                     </div>
                   );
@@ -8572,6 +8498,7 @@ export default function CustomStats() {
                 ["adjust", t("queue.003"), players.filter((p) => p.adjust).length],
                 ["rest", t("players.028"), players.filter((p) => p.status === "rest").length],
                 ["noResponse", t("attend.037"), players.filter(isStaleResponse).length],
+                ["observer", t("observer.001"), players.filter(isObserver).length],
               ].map(([key, label, count]) => (
                 <button key={key} className="cs-btn-ghost" style={{
                   padding: "3px 12px", fontSize: 13,
@@ -8596,6 +8523,7 @@ export default function CustomStats() {
               <span style={{ fontSize: 12, color: theme.textFaint, marginLeft: "auto" }}>
                 {t("players.045", { a: searched.length, b: players.length })}{midDot()}{t("players.032")}{paren("◎1.00 〇0.92 △0.85 ×0.75")}
                 {players.some((p) => p.honorRank) && <>{midDot()}{t("players.071")}</>}
+                {midDot()}<Eye size={13} style={{ verticalAlign: -2, color: theme.accent }} />{t("observer.006")}
               </span>
             </div>
 
@@ -8625,6 +8553,7 @@ export default function CustomStats() {
                                   {t("players.065")}
                                 </span>
                               )}
+                              {isObserver(p) && <ObserverBadge />}
                               {p.otp?.champion && (
                                 <span title={`OTP: ${p.otp.role} ${champLabel(p.otp.champion)}`} style={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: 11, fontWeight: 700, color: theme.accent }}>
                                   OTP<ChampIcon name={p.otp.champion} size={14} />
@@ -8699,6 +8628,7 @@ export default function CustomStats() {
                                 }}>
                                 {t("players.069")}
                               </button>
+                              <Eye size={17} aria-label={t(isObserver(p) ? "observer.005" : "observer.004", { name: p.name })} style={{ cursor: "pointer", color: isObserver(p) ? theme.accent : theme.textFaint, opacity: isObserver(p) ? 1 : 0.6, flexShrink: 0 }} onClick={() => toggleObserver(p.id)} />
                               <Pencil size={15} style={{ cursor: "pointer", color: theme.accent, flexShrink: 0 }} onClick={() => startEdit(p)} />
                               <Trash2 size={15} style={{ cursor: "pointer", color: theme.textFaint, flexShrink: 0 }} onClick={() => removePlayer(p.id)} />
                             </div>

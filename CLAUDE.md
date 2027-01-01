@@ -34,6 +34,7 @@ node src/fearless.test.mjs
 node src/rating.test.mjs
 node src/backup.test.mjs
 node src/lobby.test.mjs
+node src/vsObserver.test.mjs
 node src/draftTimer.test.mjs
 node src/draftList.test.mjs
 node src/appVersion.test.mjs
@@ -76,10 +77,12 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 | ファイル | 行数 | 内容 |
 |---|---|---|
 | `src/CustomStats.jsx` | ~9100 | メイン(全UI・ロジック) |
-| `src/i18n.js` | ~2960 | 3言語辞書 **990キー**完全一致。画面に直接書く括弧・区切りは `paren()` / `brackets()` / `midDot()`(日本語=全角、英韓=半角) |
+| `src/i18n.js` | ~2960 | 3言語辞書 **1013キー**完全一致。画面に直接書く括弧・区切りは `paren()` / `brackets()` / `midDot()`(日本語=全角、英韓=半角) |
 | `src/rating.js` | - | レート計算(純関数): initRoles / computeLaneUpdate / applyMatchToPlayers / recomputeAll(承認済みのみ適用)/ validateMatchEntries / patchPlayerById |
 | `src/rating.test.mjs` | - | 上記の単体テスト(現行の計算式の固定を含む) |
 | `src/lobby.js` / `src/lobby.test.mjs` | - | 2試合同時マッチングの卓分け(実力順 tier / 混ぜる mix)と、組めない時の卓間入替候補 |
+| `src/balance.js` | - | 自動チーム分けの計算(純関数): `pickSeatsFairly`(参加回数順の選出)/ `bestBalancedSplit`(NG・固定を守る最適化)/ `statusRank`。通常の編成とVSオブザーバーで共用 |
+| `src/vsObserver.js` / `src/vsObserver.test.mjs` | - | VSオブザーバーの編成(純関数)。`planVsObserver` が結果か、組めない理由の `code` を返す(文言は `observerIssueText`)。テストは総当たりとの照合を含む |
 | `src/roleImpact.js` / `src/roleImpact.test.mjs` | - | ロール分析: 試合前レート(kdaHistory の μ−delta)から各試合のレーン差を復元し、対面で上回った側の勝率を集計 |
 | `src/synergy.js` / `src/synergy.test.mjs` | - | 相性ランキング: 承認済み試合を再生して各試合の試合前レートから予想勝率(teamWinProbと同じ式)を出し、味方ペアの「実勝率−予想勝率」を集計(ロール区別あり/なし) |
 | `src/backup.js` / `src/backup.test.mjs` | - | バックアップJSON(大会記録 cup を含む)と復元用ノード変換 |
@@ -105,11 +108,13 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 - **試合一覧からレートを再計算する時は `matchesRef.current` を読む**(`await` の後で state の `matches` を使うと、ダイアログを開いている間に他端末が承認した試合のレートが消える)
 - 試合は報告・承認・編集の各時点で `validateMatchEntries`(5対5・チーム内ロール重複なし・同一選手重複なし)を通す
 
-- **players**: `{id, name, summonerName, rank(日本語), baseMu, honorRank, status, adjust, prefRoles, ngRoles, roles:{TOP:{mu,sigma,prof,streak}...}, wins, losses, kdaHistory:[...], otp:{role, champion}}`
+- **players**: `{id, name, summonerName, rank(日本語), baseMu, honorRank, status, adjust, prefRoles, ngRoles, roles:{TOP:{mu,sigma,prof,streak}...}, wins, losses, kdaHistory:[...], otp:{role, champion}, observer:true}`
   - `ngRoles`: **最大3つ**(ランク「初心者」は無制限)。超過データは読み込み時にリセット(`migratePlayer`)
+  - `observer`: オブザーバータグ(無い時はキーごと消す)。付け外しは選手一覧の目のマークから**管理者PASSのみ**(`toggleObserver`)。表示は `ObserverBadge`。通常の編成には影響しない
   - `otp`: 1人1体・ロール紐付け。本人(PASS不要)/管理者が設定。登録ロールに配置された時だけ自チームのバン保護枠へ自動反映(保存はせずライブ計算)
 - **matches**: ID単位個別保存。`image` は承認/却下時に自動削除
 - **session**: `{roster, prefs, resetAt, balance, balance2}`(balance2 = 第2試合。「2試合同時に編成」または「残りのメンバーで第2試合を編成」(第1試合の出場者を除いた出席者から10人)で作る。1試合の編成・事前固定の変更・クリアで null)。事前固定 `prefs[id].match`(1/2、未指定=1)で固定を使う試合を選ぶ。第2試合に固定した人は第1試合に入らない(`poolForMatch` / `isPinnedFor`)。2試合同時編成も固定を守る(`splitWithPins`)。固定の変更は影響する試合の結果だけ消す(`pinChangeClears`) — クリア時に未知フィールドは落ちる
+  - `balance.vsObserver` = `{side:"A"|"B"}`(VSオブザーバーで組んだ時だけ。オブザーバー側のサイド)。「補充」の印は保存せず、その側にいるタグなしの選手からライブ表示する
   - `balance.banProtect` = 手動宣言 `{A:[],B:[]}` / `balance.banProtectOff` = ✕で外したOTP分 `{A:[],B:[]}`
 - **settings**: `{matchupWarnThreshold, matchupWarnLanes}` — 運用設定。session と分離
   - `matchupWarnLanes`: 格差レーン数がこれ以上で「組み直し推奨」警告(既定3)
@@ -154,3 +159,5 @@ TrueSkill簡易(勝敗のみ、KDA不使用)。MU0=60 / SIGMA_RATED=20 / SIGMA_U
 編成スコア: `teamDiff + 0.5 × laneDiff − 0.05 × total`。
 格差対策(`bestBalancedSplit`): 対面差 ≥ `matchupWarnThreshold` を格差レーンとし、優先順位は NG回避 → 格差レーン数が `matchupWarnLanes` に達する編成の回避 → 加重和(`+10×格差レーン数 + しきい値超過分 − 30×希望充足数`)。
 NGレーンは **ハード制約**(`validPerms` で除外)。選手選出のタイブレークは低レート優先。
+
+**VSオブザーバー**(第1試合だけ。サイドは端末ごとに選択、localStorage `crl-observer-side`): 片方をオブザーバー、もう片方を一般で固める。オブザーバー5人以上=参加回数の少ない順に5人・余りは控え(相手側にも入れない)、1〜4人=全員を入れて残りは一般で補充、0人=組まない。5人以上いてもNGで埋められないロールがある時は、理由を見せて一般で補うかを確認する。レート差が12ptを超えたら、参加回数と状態が同じ人どうしの入替(または調整枠の投入)で縮める。第2試合は「残りのメンバーで第2試合を編成」で通常どおり組む。
