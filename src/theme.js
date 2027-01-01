@@ -9,16 +9,29 @@
 // ---- 色プリセット ----------------------------------------------------
 // 並び順がそのまま選択欄の順になる。読みやすさの下限は theme.test.mjs で検査する
 export const THEME_PRESETS = {
-  // ---- 明るいテーマ(色相順: 橙→緑→青→紫→桃) ----
+  // ---- 明るいテーマ(基準の空色が先頭、以降は色相順: 橙→緑→紫→桃) ----
+  sky: {
+    nameKey: "theme.001", // 空色（デフォルト）
+    bgFrom: "#D8EBF8", bgVia: "#D3E8F6", bgTo: "#CEE4F3",
+    text: "#08283B", textSub: "#3B5E75", textFaint: "#56768C",
+    surface: "#FFFFFF", surfaceAlt: "#F0F8FD", surfaceWhite: "#FFFFFF",
+    border: "#A9C9DF", borderInput: "#8AAFC8", borderTable: "#D9E9F4",
+    accent: "#005A8C", accentBright: "#0775B9", accentDeep: "#00436B", btnFrom: "#0E78BC", btnTo: "#015D91", onBtn: "#FFFFFF", // onBtn: ボタンの文字
+    onAccent: "#FFFFFF", // accent・teamB・サイド色で塗った面に載せる文字
+    teamB: "#B74D1C", sideA: "#0C71BA", sideB: "#BD4820", // サイド色: ブルー=青系 / レッド=赤〜橙系(テーマに関係なく固定の意味を持つ)
+    headAFrom: "#13619D", headATo: "#13619D", headBFrom: "#A54121", headBTo: "#A54121", badgeBg: "transparent",
+    headNeutral: "#BDD7E8", headNeutralText: "#08283B",
+    profGreat: "#9F4CB1", profGood: "#0D844C", profFair: "#956C04", profWeak: "#757E89",
+  },
   orange: {
     nameKey: "theme.006", // 橙
     bgFrom: "#FCEEDB", bgVia: "#FAEAD6", bgTo: "#F7E6D0",
     text: "#332105", textSub: "#6D5637", textFaint: "#846E51",
     surface: "#FFFFFF", surfaceAlt: "#FBF6EE", surfaceWhite: "#FFFFFF",
     border: "#D8C0A0", borderInput: "#C0A47F", borderTable: "#F1E4D4",
-    accent: "#A84800", accentBright: "#B35703", accentDeep: "#6D2B00", btnFrom: "#FEA33E", btnTo: "#F77F20", onBtn: "#341A07", // onBtn: ボタンの文字
-    onAccent: "#FFFFFF", // accent・teamB・サイド色で塗った面に載せる文字
-    teamB: "#0B75A2", sideA: "#0C71BA", sideB: "#BF4435", // サイド色: ブルー=青系 / レッド=赤〜橙系(テーマに関係なく固定の意味を持つ)
+    accent: "#A84800", accentBright: "#B35703", accentDeep: "#6D2B00", btnFrom: "#FEA33E", btnTo: "#F77F20", onBtn: "#341A07",
+    onAccent: "#FFFFFF",
+    teamB: "#0B75A2", sideA: "#0C71BA", sideB: "#BF4435",
     headAFrom: "#13619D", headATo: "#13619D", headBFrom: "#A63E31", headBTo: "#A63E31", badgeBg: "transparent",
     headNeutral: "#E3CFB6", headNeutralText: "#332105",
     profGreat: "#9F4CB1", profGood: "#0D844C", profFair: "#956C04", profWeak: "#757E89",
@@ -35,19 +48,6 @@ export const THEME_PRESETS = {
     headAFrom: "#13619D", headATo: "#13619D", headBFrom: "#A54121", headBTo: "#A54121", badgeBg: "transparent",
     headNeutral: "#C1DAC9", headNeutralText: "#0E2C1A",
     profGreat: "#9F4CB1", profGood: "#0D844C", profFair: "#956C04", profWeak: "#757F8A",
-  },
-  sky: {
-    nameKey: "theme.001", // 空色（デフォルト）
-    bgFrom: "#D8EBF8", bgVia: "#D3E8F6", bgTo: "#CEE4F3",
-    text: "#08283B", textSub: "#3B5E75", textFaint: "#56768C",
-    surface: "#FFFFFF", surfaceAlt: "#F0F8FD", surfaceWhite: "#FFFFFF",
-    border: "#A9C9DF", borderInput: "#8AAFC8", borderTable: "#D9E9F4",
-    accent: "#005A8C", accentBright: "#0775B9", accentDeep: "#00436B", btnFrom: "#0E78BC", btnTo: "#015D91", onBtn: "#FFFFFF",
-    onAccent: "#FFFFFF",
-    teamB: "#B74D1C", sideA: "#0C71BA", sideB: "#BD4820",
-    headAFrom: "#13619D", headATo: "#13619D", headBFrom: "#A54121", headBTo: "#A54121", badgeBg: "transparent",
-    headNeutral: "#BDD7E8", headNeutralText: "#08283B",
-    profGreat: "#9F4CB1", profGood: "#0D844C", profFair: "#956C04", profWeak: "#757E89",
   },
   purple: {
     nameKey: "theme.004", // 藤
@@ -75,20 +75,7 @@ export const THEME_PRESETS = {
     headNeutral: "#E6CAD3", headNeutralText: "#381A26",
     profGreat: "#9E4CB1", profGood: "#0B834B", profFair: "#946B02", profWeak: "#757E89",
   },
-  // ---- 暗いテーマ(無彩色→赤→金→青紫) ----
-  shikkoku: {
-    nameKey: "theme.019", // 漆黒（真っ黒ダーク）
-    bgFrom: "#000000", bgVia: "#000000", bgTo: "#000000",
-    text: "#E9EBF1", textSub: "#9CA1AE", textFaint: "#777C88",
-    surface: "#0B0B0C", surfaceAlt: "#0F0F11", surfaceWhite: "#121314",
-    border: "#262628", borderInput: "#37383A", borderTable: "#1A1B1C",
-    accent: "#449CF0", accentBright: "#63B1FE", accentDeep: "#006BBA", btnFrom: "#1476C7", btnTo: "#025FA4", onBtn: "#FFFFFF",
-    onAccent: "#151617",
-    teamB: "#D6743D", sideA: "#3D9DDD", sideB: "#DC703D",
-    headAFrom: "#1D68A5", headATo: "#1D68A5", headBFrom: "#A54A24", headBTo: "#A54A24", badgeBg: "#E9EBF1",
-    headNeutral: "#151618", headNeutralText: "#E9EBF1",
-    profGreat: "#BF7BCE", profGood: "#51AC75", profFair: "#C3A242", profWeak: "#707A84",
-  },
+  // ---- 暗いテーマ(基準のダークが先頭、以降は 黒→赤→金→青紫) ----
   dark: {
     nameKey: "theme.008", // ダーク
     bgFrom: "#161719", bgVia: "#131516", bgTo: "#111314",
@@ -101,6 +88,19 @@ export const THEME_PRESETS = {
     headAFrom: "#1D68A5", headATo: "#1D68A5", headBFrom: "#A54A24", headBTo: "#A54A24", badgeBg: "#E8EBF1",
     headNeutral: "#2F3133", headNeutralText: "#E8EBF1",
     profGreat: "#D590E5", profGood: "#67C28A", profFair: "#DAB85A", profWeak: "#838D98",
+  },
+  shikkoku: {
+    nameKey: "theme.019", // 漆黒（真っ黒ダーク）
+    bgFrom: "#000000", bgVia: "#000000", bgTo: "#000000",
+    text: "#E9EBF1", textSub: "#9CA1AE", textFaint: "#777C88",
+    surface: "#0B0B0C", surfaceAlt: "#0F0F11", surfaceWhite: "#121314",
+    border: "#262628", borderInput: "#37383A", borderTable: "#1A1B1C",
+    accent: "#449CF0", accentBright: "#63B1FE", accentDeep: "#006BBA", btnFrom: "#1476C7", btnTo: "#025FA4", onBtn: "#FFFFFF",
+    onAccent: "#151617",
+    teamB: "#D6743D", sideA: "#3D9DDD", sideB: "#DC703D",
+    headAFrom: "#1D68A5", headATo: "#1D68A5", headBFrom: "#A54A24", headBTo: "#A54A24", badgeBg: "#E9EBF1",
+    headNeutral: "#151618", headNeutralText: "#E9EBF1",
+    profGreat: "#BF7BCE", profGood: "#51AC75", profFair: "#C3A242", profWeak: "#707A84",
   },
   crimson: {
     nameKey: "theme.024", // 深紅（ダーク赤）

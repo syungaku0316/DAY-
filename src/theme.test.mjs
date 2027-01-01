@@ -67,7 +67,7 @@ test("廃止したテーマは近い色へ移り、不明なキーは既定に�
 });
 
 test("選択欄の並びと件数", () => {
-  assert.deepEqual(THEME_LIST.map((x) => x.key), ["orange", "jade", "sky", "purple", "sakura", "shikkoku", "dark", "crimson", "kinkon", "midnight", "cud", "contrast"]);
+  assert.deepEqual(THEME_LIST.map((x) => x.key), ["sky", "orange", "jade", "purple", "sakura", "dark", "shikkoku", "crimson", "kinkon", "midnight", "cud", "contrast"]);
   assert.equal(FONT_LIST.length, 9);
 });
 
