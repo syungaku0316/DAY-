@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { theme, WIN_BADGE_IMG, LOSE_BADGE_IMG, THEME_LIST, FONT_LIST, applyTheme } from "./theme.js";
+import { theme, WIN_BADGE_IMG, LOSE_BADGE_IMG, THEME_LIST, FONT_LIST, applyTheme, resolveThemeKey } from "./theme.js";
 import { fileToImage, analyzeKda, toThumbnailBase64 } from "./scoreboardOcr.js";
 import { initializeApp } from "firebase/app";
 import { getDatabase, ref, onValue, set as fbSet, update as fbUpdate, remove as fbRemove, runTransaction } from "firebase/database";
@@ -44,6 +44,9 @@ import { BIG_GAP_PT, INSIGHT_MIN_N, matchLaneDiffs, roleImpact, pairMatrix, hasB
 // 更新履歴パネルで最初に見せる件数(残りは「過去の更新も表示」で展開)
 const CHANGELOG_SHOWN = 5;
 const CHANGELOG = [
+  { date: "2027-01-01", text: "テーマカラーを22種から12種に整理して色の順に並べ替え、橙・紅葉・ダークなどの配色を見やすく調整。廃止したテーマを使っていた端末は近い色のテーマに切り替わります" },
+  { date: "2027-01-01", text: "表示設定のテーマカラーと書体の名前が、英語・韓国語でも日本語のままだったのを修正" },
+  { date: "2027-01-01", text: "全画面のレイアウトを調整。試合履歴が横にはみ出さず勝者まで見えるように、スマホでは試合報告のチャンピオン欄を広げ、見出しを短くし、選択中のタブが隠れないように。ほかに回数の枠のずれ、表の横あふれ、文字切れなどを修正" },
   { date: "2027-01-01", text: "「⑤ データベース」を「⑤ 成績データ」(順位表・個人成績・記録・ピック率・レート表)と「⑥ データベース」(ロール分析・相性ランキング・アイテム効率・ステータス成長)に分割。大会は⑦、要望は⑧に" },
   { date: "2027-01-01", text: "試合履歴の月の絞り込みと、ピック率の「よく使う人」の回数を見やすいレイアウトに変更" },
   { date: "2027-01-01", text: "試合を削除する前に、対象の試合を示して毎回確認するように" },
@@ -1103,7 +1106,7 @@ function ItemEfficiencyTab() {
             <button key={f.labelKey} className="cs-btn-ghost"
               style={{ padding: "4px 10px", fontSize: 13, whiteSpace: "nowrap",
                 background: on ? theme.accent : "transparent",
-                color: on ? theme.surface : theme.textSub,
+                color: on ? theme.onAccent : theme.textSub,
                 borderColor: on ? theme.accent : theme.borderInput, fontWeight: on ? 700 : 400 }}
               onClick={() => toggleAbility(f.labelKey)}>
               {t(f.labelKey)}
@@ -1118,7 +1121,7 @@ function ItemEfficiencyTab() {
       {filtered.length === 0 ? (
         <div style={{ ...cardStyle, textAlign: "center", padding: 30, color: theme.textFaint }}>{t("items.020")}</div>
       ) : (
-        <div className="cs-scroll" style={{ overflowX: "auto" }}>
+        <div className="cs-scroll" style={{ ...cardStyle, padding: "6px 12px" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
             <thead>
               <tr style={{ borderBottom: `1px solid ${theme.borderTable}`, color: theme.textSub }}>
@@ -1183,7 +1186,8 @@ function SegBtn({ active, onClick, children, variant = "soft" }) {
   const solid = variant === "solid";
   return (
     <button onClick={onClick} style={{
-      padding: solid ? "6px 18px" : "4px 13px",
+      padding: solid ? "6px 18px" : "4px clamp(7px, 1.2vw, 13px)", // スマホでは詰めて6個並びが収まるように
+      flexShrink: 0,
       fontSize: solid ? 14 : 13,
       lineHeight: 1.5,
       border: "none", borderRadius: 6, cursor: "pointer",
@@ -1191,7 +1195,7 @@ function SegBtn({ active, onClick, children, variant = "soft" }) {
       background: active
         ? (solid ? "linear-gradient(135deg, var(--cs-btnFrom), var(--cs-btnTo))" : theme.accent)
         : "transparent",
-      color: active ? theme.surface : theme.textSub,
+      color: active ? (solid ? theme.onBtn : theme.onAccent) : theme.textSub,
       fontWeight: active ? 700 : 500,
       transition: "background .12s",
     }}>{children}</button>
@@ -1472,7 +1476,7 @@ function RoleImpactTab({ players, matches }) {
           <div style={cardStyle}>
             <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>{t("roleImpact.014")}</div>
             <div style={{ fontSize: 12, color: theme.textFaint, marginBottom: 8, lineHeight: 1.6 }}>{t("roleImpact.015")} {t("roleImpact.032", { n: BIG_GAP_PT })}</div>
-            <label style={{ fontSize: 14, color: theme.textSub, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", marginBottom: 10 }}>
+            <label style={{ fontSize: 14, color: theme.textSub, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", marginBottom: 10, whiteSpace: "normal" }}>
               <input type="checkbox" checked={bigOnly} onChange={(ev) => setBigOnly(ev.target.checked)} />
               {t("roleImpact.033", { n: BIG_GAP_PT, count: rows.filter((row) => hasBigGap(row)).length })}
             </label>
@@ -1736,7 +1740,7 @@ function ChampGrowthTab() {
                 style={{ padding: "3px 9px", fontSize: 12, whiteSpace: "nowrap",
                   borderColor: selected === c.en ? theme.accent : theme.borderInput,
                   background: selected === c.en ? theme.accent : "transparent",
-                  color: selected === c.en ? theme.surface : theme.textSub, fontWeight: selected === c.en ? 700 : 400 }}>
+                  color: selected === c.en ? theme.onAccent : theme.textSub, fontWeight: selected === c.en ? 700 : 400 }}>
                 {c.label}
               </button>
             ))}
@@ -1751,7 +1755,7 @@ function ChampGrowthTab() {
                 {!isMana && <span style={{ fontSize: 12, color: theme.textFaint }}>{t("growth.011")}</span>}
               </div>
 
-              <div className="cs-scroll" style={{ overflowX: "auto", marginBottom: 16 }}>
+              <div className="cs-scroll" style={{ ...cardStyle, padding: "6px 12px", marginBottom: 16 }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
                   <thead>
                     <tr style={headRow}>
@@ -1836,7 +1840,7 @@ function ChampGrowthTab() {
               ))}
             </SegGroup>
           </div>
-          <div className="cs-scroll" style={{ overflowX: "auto" }}>
+          <div className="cs-scroll" style={{ ...cardStyle, padding: "6px 12px" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
                 <tr style={headRow}>
@@ -2647,11 +2651,11 @@ function FearlessDraftTab({ champList, ddVer, champImgMap, path = "customstats/f
           {complete ? (
             <span style={{ fontSize: 15, fontWeight: 700, color: theme.accent }}>{t("fearless.005")}</span>
           ) : done ? (
-            <span style={{ fontSize: 15, fontWeight: 700, color: "#FFFFFF", background: theme.accent, padding: "3px 12px", borderRadius: 999 }}>
+            <span style={{ fontSize: 15, fontWeight: 700, color: theme.onAccent, background: theme.accent, padding: "3px 12px", borderRadius: 999 }}>
               {t("fearless.050")}
             </span>
           ) : (
-            <span style={{ fontSize: 15, fontWeight: 700, color: "#FFFFFF", background: sideColor(curSide), padding: "3px 12px", borderRadius: 999 }}>
+            <span style={{ fontSize: 15, fontWeight: 700, color: theme.onAccent, background: sideColor(curSide), padding: "3px 12px", borderRadius: 999 }}>
               {sideLabel(curSide)} {curKind === "ban" ? "BAN" : "PICK"} · {t("fearless.004", { step: step + 1, total: DRAFT_ORDER.length })}
             </span>
           )}
@@ -2730,7 +2734,7 @@ function FearlessDraftTab({ champList, ddVer, champImgMap, path = "customstats/f
             </div>
           )}
           {visible.length === 0 ? <EmptyState text={t("fearless.022")} /> : (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(72px, 1fr))", gap: 6 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(80px, 1fr))", gap: 6 }}>
               {visible.map((name) => {
                 const usedIn = lockedBy.get(name);
                 const dis = !usable(name);
@@ -2740,7 +2744,7 @@ function FearlessDraftTab({ champList, ddVer, champImgMap, path = "customstats/f
                       border: `1px solid ${theme.borderTable}`, borderRadius: 8, background: theme.surfaceAlt, color: theme.text,
                       fontFamily: "inherit", opacity: dis ? 0.35 : 1, cursor: dis || !myTurn ? "not-allowed" : "pointer" }}>
                     {icon(name, 48, dis)}
-                    <span style={{ fontSize: 11, lineHeight: 1.3, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <span style={{ fontSize: 11, lineHeight: 1.25, maxWidth: "100%", overflow: "hidden", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, whiteSpace: "normal", overflowWrap: "anywhere" }}>
                       {champLabel(name)}
                     </span>
                     {usedIn && <span style={{ fontSize: 10, color: theme.teamB, fontWeight: 700 }}>{t("fearless.014", { n: usedIn })}</span>}
@@ -2961,7 +2965,7 @@ const fxIssueText = (e, nameOf, teamNameOf) => t(FX_ISSUE_KEYS[e.code], {
 const fxSignedTenths = (n) => (n > 0 ? "+" : n < 0 ? "−" : "±") + fmtTenths(Math.abs(n));
 const fxChip = (color, filled = false) => ({
   display: "inline-block", fontSize: 12, fontWeight: 700, padding: "1px 8px", borderRadius: 999, whiteSpace: "nowrap",
-  border: `1px solid ${color}`, color: filled ? "#FFFFFF" : color, background: filled ? color : "transparent",
+  border: `1px solid ${color}`, color: filled ? theme.onAccent : color, background: filled ? color : "transparent",
 });
 const fxSmallBtn = { padding: "3px 12px", fontSize: 13 };
 
@@ -4154,11 +4158,11 @@ function Badge({ count }) {
 
 function TabButton({ active, onClick, icon: Icon, label, badge }) {
   return (
-    <button onClick={onClick} style={{
+    <button data-on={active ? "1" : undefined} onClick={onClick} style={{
       display: "flex", alignItems: "center", gap: 6,
       padding: "9px 14px", borderRadius: 6, border: "none", cursor: "pointer",
       background: active ? "linear-gradient(135deg, var(--cs-btnFrom), var(--cs-btnTo))" : "transparent",
-      color: active ? theme.surface : theme.textSub,
+      color: active ? theme.onBtn : theme.textSub,
       fontWeight: active ? 700 : 500, fontSize: 17,
       fontFamily: "var(--cs-font)",
       transition: "all .15s", whiteSpace: "nowrap", flexShrink: 0, // 狭い画面では潰さず横スクロール
@@ -4169,14 +4173,22 @@ function TabButton({ active, onClick, icon: Icon, label, badge }) {
   );
 }
 
-function ProfBadge({ prof }) {
+// plain: 塗りつぶした面に載せる時は、習熟度の色だと背景に埋もれるので文字色を引き継ぐ
+function ProfBadge({ prof, plain }) {
   const colors = { "◎": theme.profGreat, "〇": theme.profGood, "△": theme.profFair, "×": theme.profWeak };
-  return <span style={{ color: colors[prof], fontWeight: 700 }}>{prof}</span>;
+  return <span style={{ color: plain ? "inherit" : colors[prof], fontWeight: 700 }}>{prof}</span>;
 }
 
 /* --------------------------- main app --------------------------- */
 export default function CustomStats() {
   const [tab, setTab] = useState("attendance");
+  // スマホではタブが横スクロールになるため、選択中のタブを見える位置へ動かす(別画面からの移動でも隠れないように)
+  useEffect(() => {
+    document.querySelectorAll('.cs-navrow > [data-on="1"]').forEach((el) => {
+      const box = el.parentElement, a = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+      box.scrollLeft += a.left - b.left - (b.width - a.width) / 2;
+    });
+  }, [tab]);
   const [players, setPlayers] = useState([]);
   const [matches, setMatches] = useState([]);
   // ダイアログを待つ間に他端末の承認・削除が届くことがある。await の後でレートを再計算する時は必ずこちらを読む
@@ -4306,7 +4318,7 @@ export default function CustomStats() {
   const [gateOk, setGateOk] = useState(() => !VIEW_PASS || (typeof localStorage !== "undefined" && localStorage.getItem("crl-gate") === VIEW_PASS));
 
   // テーマカラー・書体(端末ローカルの表示設定。他人とは共有しない)
-  const [colorKey, setColorKey] = useState(() => (typeof localStorage !== "undefined" && localStorage.getItem("crl-color")) || "sky");
+  const [colorKey, setColorKey] = useState(() => resolveThemeKey(typeof localStorage !== "undefined" ? localStorage.getItem("crl-color") : null));
   // 既定書体を gothic に変更(2026-08)。旧既定を明示的に選んでいない人だけ移行する。
   if (typeof localStorage !== "undefined" && !localStorage.getItem("crl-font-migrated-v1")) {
     try {
@@ -5612,16 +5624,16 @@ export default function CustomStats() {
       {["A", "B"].map((side, ti) => (
         <React.Fragment key={side}>
           {ti === 1 && <div className="cs-match-sep" style={{ background: theme.border }} />}
-          <div>
+          <div className="cs-repbox">
             <div style={{ fontSize: 14, fontWeight: 700, color: side === "A" ? theme.sideA : theme.sideB, marginBottom: 6 }}>
               {sideLabel(side)}{m.winner === side && " 🏆"}
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "30px minmax(80px,150px) minmax(0,1fr) 92px 68px", gap: 0, fontSize: 12, color: theme.textFaint, borderBottom: `1px solid ${theme.border}`, paddingBottom: 4, marginBottom: 2 }}>
+            <div className="cs-mrow" style={{ whiteSpace: "normal", lineHeight: 1.3, alignItems: "end", fontSize: 12, color: theme.textFaint, borderBottom: `1px solid ${theme.border}`, paddingBottom: 4, marginBottom: 2 }}>
               <span></span>
               <span style={{ borderLeft: `1px solid ${theme.borderTable}`, paddingLeft: 8 }}>{t("shell.028")}</span>
               <span>{t("shell.061")}</span>
               <span style={{ textAlign: "center", borderLeft: `1px solid ${theme.borderTable}`, paddingLeft: 8 }}>KDA</span>
-              <span style={{ textAlign: "right", borderLeft: `1px solid ${theme.borderTable}`, paddingLeft: 8, whiteSpace: "nowrap" }}>{t("shell.062")}</span>
+              <span style={{ textAlign: "right", borderLeft: `1px solid ${theme.borderTable}`, paddingLeft: 8 }}>{t("shell.062")}</span>
             </div>
             {m.entries.filter((e) => e.team === side).map((e) => {
               const kda = (m.kda || {})[e.playerId] || {};
@@ -5629,11 +5641,11 @@ export default function CustomStats() {
               const hist = p?.kdaHistory.find((h) => h.matchId === m.id && h.role === e.role);
               const hl = highlightId && e.playerId === highlightId;
               return (
-                <div key={e.playerId} style={{ display: "grid", gridTemplateColumns: "30px minmax(80px,150px) minmax(0,1fr) 92px 68px", gap: 0, alignItems: "center", fontSize: 14, padding: "5px 0", borderBottom: `1px solid ${theme.borderTable}` }}>
+                <div key={e.playerId} className="cs-mrow" style={{ alignItems: "center", fontSize: 14, padding: "5px 0", borderBottom: `1px solid ${theme.borderTable}` }}>
                   <span style={{ color: theme.textFaint, fontSize: 13 }}>{e.role}</span>
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", borderLeft: `1px solid ${theme.borderTable}`, paddingLeft: 8, paddingRight: 6, ...(hl ? { fontWeight: 700, color: theme.accent } : {}) }} title={nameOf(e.playerId)}>{nameOf(e.playerId)}</span>
                   <span style={{ display: "flex", alignItems: "center", gap: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, color: theme.textSub }}>
-                    {e.champion ? <ChampIcon name={e.champion} size={16} /> : null}{champLabel(e.champion) || "-"}
+                    {e.champion ? <ChampIcon name={e.champion} size={16} /> : null}<span className="cs-ellipsis">{champLabel(e.champion) || "-"}</span>
                   </span>
                   <span style={{
                     display: "grid", gridTemplateColumns: "1fr auto 1fr auto 1fr",
@@ -5665,24 +5677,34 @@ export default function CustomStats() {
   // 履歴タブ(個別/全体)で共有する試合1行分の描画。readOnly時は編集/削除アイコンを非表示
   const renderMatchRow = (m, { readOnly }) => (
     <React.Fragment key={m.id}>
-      <tr style={{ cursor: "pointer" }} onClick={() => setExpandedMatch(expandedMatch === m.id ? null : m.id)}>
+      <tr className="cs-hist-row" style={{ cursor: "pointer" }} onClick={() => setExpandedMatch(expandedMatch === m.id ? null : m.id)}>
         <td style={{ color: theme.accent, fontWeight: 700 }}>{expandedMatch === m.id ? "▼" : "▶"}</td>
-        <td style={{ color: theme.textSub }}>{new Date(m.timestamp).toLocaleString(dateLocale())}</td>
-        <td>{m.entries.filter((e) => e.team === "A").map((e) => `${nameOf(e.playerId)}(${e.role})`).join(", ")}</td>
-        <td>{m.entries.filter((e) => e.team === "B").map((e) => `${nameOf(e.playerId)}(${e.role})`).join(", ")}</td>
+        <td className="cs-hist-when" style={{ color: theme.textSub, fontSize: 14, whiteSpace: "normal", minWidth: 84 }}>
+          <span>{new Date(m.timestamp).toLocaleDateString(dateLocale())}</span> <span>{new Date(m.timestamp).toLocaleTimeString(dateLocale())}</span>
+        </td>
+        {["A", "B"].map((side) => (
+          // 選手の途中では折らず、選手と選手の間だけで折り返す
+          <td key={side} className={`cs-hist-team ${side === "A" ? "is-a" : "is-b"}`} style={{ whiteSpace: "normal", fontSize: 14, lineHeight: 1.6 }}>
+            {m.entries.filter((e) => e.team === side).map((e) => (
+              <span key={e.playerId} style={{ display: "inline-block", whiteSpace: "nowrap", margin: "0 5px" }}>
+                {nameOf(e.playerId)}<span style={{ fontSize: 11.5, color: theme.textFaint, marginLeft: 3 }}>{e.role}</span>
+              </span>
+            ))}
+          </td>
+        ))}
         <td style={{ color: m.winner === "A" ? theme.sideA : theme.sideB, fontWeight: 700 }}>{sideLabel(m.winner)}</td>
-        <td style={{ display: "flex", gap: 8 }}>
+        <td>
           {!readOnly && (
-            <>
+            <div style={{ display: "flex", gap: 12, justifyContent: "center" }}>
               <Pencil size={16} style={{ cursor: "pointer", color: theme.accent }} onClick={(ev) => { ev.stopPropagation(); editMatchId === m.id ? setEditMatchId(null) : startEditMatch(m); setExpandedMatch(m.id); }} />
               <Trash2 size={16} style={{ cursor: "pointer", color: theme.textFaint }} onClick={(ev) => { ev.stopPropagation(); deleteMatch(m.id); }} />
-            </>
+            </div>
           )}
         </td>
       </tr>
       {expandedMatch === m.id && (
         <tr>
-          <td colSpan={6} style={{ background: theme.surfaceAlt, padding: "12px 14px" }}>
+          <td colSpan={6} style={{ background: theme.surfaceAlt, padding: "12px 14px", whiteSpace: "normal" }}>
             {renderMatchTeams(m)}
             {!readOnly && editMatchId === m.id && editMatchForm && (
               <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${theme.border}` }}>
@@ -5967,7 +5989,7 @@ export default function CustomStats() {
           style={{ padding: "10px 12px", fontSize: 16, border: `1px solid ${theme.borderInput}`, borderRadius: 6, width: 200, textAlign: "center" }} />
         <div style={{ marginTop: 12 }}>
           <button onClick={() => { if (gateInput === VIEW_PASS) { localStorage.setItem("crl-gate", VIEW_PASS); setGateOk(true); } }}
-            style={{ background: "linear-gradient(135deg,var(--cs-btnFrom),var(--cs-btnTo))", color: "#FFFFFF", border: "none", borderRadius: 6, padding: "10px 28px", fontSize: 15, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
+            style={{ background: "linear-gradient(135deg,var(--cs-btnFrom),var(--cs-btnTo))", color: theme.onBtn, border: "none", borderRadius: 6, padding: "10px 28px", fontSize: 15, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
             {t("shell.069")}
           </button>
         </div>
@@ -6055,25 +6077,26 @@ export default function CustomStats() {
       <style>{`
         :root {
           /* JSでのテーマ適用(applyTheme)前でも正しく表示されるデフォルト値(sky+ゴシック体) */
-          --cs-bgFrom:#F4F8FB; --cs-bgVia:#E9F1F7; --cs-bgTo:#DCE8F0;
-          --cs-text:#1B3A56; --cs-textSub:#5B7C99; --cs-textFaint:#8FADC7;
-          --cs-surface:#FFFFFF; --cs-surfaceAlt:#F4F9FD; --cs-surfaceWhite:#FDFEFF;
-          --cs-border:#C3DCEA; --cs-borderInput:#B0D2E5; --cs-borderTable:#DCEBF3;
-          --cs-accent:#0F5FA3; --cs-accentBright:#2483C9; --cs-accentDeep:#0D4A80; --cs-btnFrom:#2483C9; --cs-btnTo:#0F5FA3;
-          --cs-teamB:#C94F14; --cs-sideA:#1B7FBE; --cs-sideB:#C4551C; --cs-faintAccent:#B7CEE0; --cs-faintAccent2:#A9C1DA;
-          --cs-profGreat:#8A3FA0; --cs-profGood:#2483C9; --cs-profFair:#C99A1E; --cs-profWeak:#9AA3AD;
-          --cs-headAFrom:#1E78BC; --cs-headATo:#0F5FA3; --cs-headBFrom:#C94F14; --cs-headBTo:#9E3C0D; --cs-badgeBg:transparent;
-          --cs-headNeutral:#C3D6E4; --cs-headNeutralText:#0F2A3D;
+          --cs-bgFrom:#D8EBF8; --cs-bgVia:#D3E8F6; --cs-bgTo:#CEE4F3;
+          --cs-text:#08283B; --cs-textSub:#3B5E75; --cs-textFaint:#56768C;
+          --cs-surface:#FFFFFF; --cs-surfaceAlt:#F0F8FD; --cs-surfaceWhite:#FFFFFF;
+          --cs-border:#A9C9DF; --cs-borderInput:#8AAFC8; --cs-borderTable:#D9E9F4;
+          --cs-accent:#005A8C; --cs-accentBright:#0775B9; --cs-accentDeep:#00436B; --cs-btnFrom:#0E78BC; --cs-btnTo:#015D91; --cs-onBtn:#FFFFFF;
+          --cs-onAccent:#FFFFFF;
+          --cs-teamB:#B74D1C; --cs-sideA:#0C71BA; --cs-sideB:#BD4820;
+          --cs-headAFrom:#13619D; --cs-headATo:#13619D; --cs-headBFrom:#A54121; --cs-headBTo:#A54121; --cs-badgeBg:transparent;
+          --cs-headNeutral:#BDD7E8; --cs-headNeutralText:#08283B;
+          --cs-profGreat:#9F4CB1; --cs-profGood:#0D844C; --cs-profFair:#956C04; --cs-profWeak:#757E89;
           --cs-font:'Noto Sans JP','Hiragino Kaku Gothic ProN','Yu Gothic','Meiryo',sans-serif;
         }
         .spin { animation: spin 1s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
         @media (max-width: 640px) { .cs-hide-mobile { display: none; } }
-        .cs-scroll::-webkit-scrollbar { height: 5px; width: 5px; }
+        .cs-scroll::-webkit-scrollbar { height: 6px; width: 6px; }
         .cs-scroll::-webkit-scrollbar-thumb { background: ${theme.borderInput}; border-radius: 3px; }
         .cs-input { background:${theme.surfaceWhite}; border:1px solid ${theme.borderInput}; color:${theme.text}; border-radius:6px; padding:8px 10px; font-size:16.5px; font-family:var(--cs-font); }
         .cs-input:focus { outline: 1px solid ${theme.accentBright}; }
-        .cs-btn { background:linear-gradient(135deg,var(--cs-btnFrom),var(--cs-btnTo)); color:#FFFFFF; border:none; border-radius:6px; padding:9px 16px; font-weight:700; font-size:16.5px; cursor:pointer; }
+        .cs-btn { background:linear-gradient(135deg,var(--cs-btnFrom),var(--cs-btnTo)); color:var(--cs-onBtn); border:none; border-radius:6px; padding:9px 16px; font-weight:700; font-size:16.5px; cursor:pointer; }
         .cs-btn:disabled { opacity:.4; cursor:not-allowed; }
         .cs-btn-ghost { background:transparent; border:1px solid ${theme.borderInput}; color:${theme.text}; border-radius:6px; padding:9px 16px; font-size:16.5px; cursor:pointer; }
         .cs-growth-row:hover td { background:${theme.surfaceAlt} !important; }
@@ -6083,14 +6106,15 @@ export default function CustomStats() {
         table.cs-table tbody tr:nth-child(even) td { background:${theme.surfaceAlt}; }
         .cs-cols2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
         .cs-cols2-wide { display:grid; grid-template-columns:1fr 1fr; gap:20px; align-items:start; }
-        .cs-side-narrow { display:grid; grid-template-columns:minmax(280px,max-content) 1fr; gap:20px; align-items:start; }
+        .cs-side-narrow { display:grid; grid-template-columns:minmax(280px,max-content) minmax(0,1fr); gap:20px; align-items:start; }
         .cs-reprow { display:grid; grid-template-columns:86px 1fr 1fr 44px 44px 44px 20px; gap:5px; align-items:center; }
         .cs-reprow6 { display:grid; grid-template-columns:70px 1fr 1fr 46px 46px 46px; gap:6px; align-items:center; }
-        .cs-reg-split { display:grid; grid-template-columns:150px minmax(0,1fr); gap:16px; }
+        .cs-reg-split { display:grid; grid-template-columns:214px minmax(0,1fr); gap:16px; }
         .cs-reg-roles { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:6px; }
         .cs-match-teams { display:grid; grid-template-columns:1fr 1px 1fr; gap:20px; }
+        @media (max-width: 960px) { .cs-side-narrow { grid-template-columns:minmax(0,1fr); } }
         @media (max-width: 760px) {
-          .cs-cols2, .cs-cols2-wide, .cs-side-narrow { grid-template-columns:1fr; }
+          .cs-cols2, .cs-cols2-wide, .cs-side-narrow { grid-template-columns:minmax(0,1fr); }
           .cs-match-teams { grid-template-columns:1fr; gap:14px; }
           .cs-match-sep { display:none; }
           .cs-reprow { grid-template-columns:64px 1fr 1fr 36px 36px 36px 16px; gap:3px; }
@@ -6118,6 +6142,9 @@ export default function CustomStats() {
         #root button, #root select, #root label,
         .cs-nowrap { white-space: nowrap; }
 
+        /* スマホでは長いボタン(主に英語)だけ折り返す。keep-all なので「変更」などの短い日本語は途中で割れない */
+        @media (max-width: 640px) { #root button { white-space:normal; word-break:keep-all; } }
+
         /* 長さが読めないものは1行＋… */
         .cs-ellipsis {
           overflow: hidden; text-overflow: ellipsis;
@@ -6136,30 +6163,89 @@ export default function CustomStats() {
         /* grid/flex の子を縮むようにする(列幅崩れ・横溢れの修正) */
         #root [style*="grid"] > *, #root [style*="flex"] > * { min-width: 0; }
 
+        /* 横に並べたボタンは縮めない(文字が枠からはみ出すため)。足りなければ横スクロールか折り返し */
+        .cs-scroll > button { flex-shrink:0; }
+
         /* 横スクロールできることを見せる */
         .cs-scroll {
           overflow-x: auto;
-          scrollbar-width: thin;
+        }
+        /* scrollbar-width を指定すると Chrome では上の細いスクロールバーが無効になるため、非対応のブラウザだけに使う */
+        @supports not selector(::-webkit-scrollbar) { .cs-scroll { scrollbar-width: thin; } }
+
+        /* 上段・下段のタブ。広い画面は折り返して全部見せ、スマホは横スクロール(選択中のタブは自動で見える位置へ) */
+        .cs-navrow { display:flex; flex-wrap:wrap; }
+        @media (max-width: 1340px) { .cs-navgroup svg { display:none; } }
+        @media (max-width: 760px) { .cs-navrow { flex-wrap:nowrap; padding-bottom:4px; } }
+
+        /* 見出し。スマホでは1行に収めて本文を早く見せる */
+        .cs-head { position:relative; }
+        .cs-title { font-size:34px; white-space:nowrap; }
+        .cs-pop { box-sizing:border-box; }
+        /* 狭い画面では見出し全体を基準に開く(ボタン基準だと左にはみ出す)。max-width を広い画面にも付けるとボタンの幅まで縮むので注意 */
+        @media (max-width: 900px) {
+          .cs-head-anchor { position:static !important; }
+          .cs-pop { max-width:100%; }
+        }
+        @media (max-width: 640px) {
+          .cs-title { font-size:clamp(18px, 5.2vw, 30px); flex:1 1 auto; }
+          .cs-head { gap:8px !important; }
+          .cs-head-anchor { margin-left:0 !important; }
+          .cs-head-status { order:5; }
+        }
+
+        /* 試合報告・試合編集の1人分。幅が足りない時は2段(上=ロールと選手、下=チャンピオンとKDA)にする */
+        .cs-repbox { container-type:inline-size; }
+        .cs-mrow { display:grid; grid-template-columns:30px minmax(80px,150px) minmax(0,1fr) 92px 68px; }
+        .cs-mrow > * { min-width:0; }
+        .cs-mrow img { flex-shrink:0; }
+        /* 試合の詳細も幅が足りない時はチャンピオンを選手名の下の段へ(横に並べると名前が消える) */
+        @container (max-width: 480px) {
+          .cs-mrow { grid-template-columns:34px minmax(0,1fr) 78px 70px; text-align:left; }
+          .cs-mrow > :nth-child(1) { grid-area:1 / 1 / 3 / 2; align-self:center; }
+          .cs-mrow > :nth-child(3) { grid-area:2 / 2 / 3 / 3; padding-left:8px; }
+          .cs-mrow > :nth-child(4) { grid-area:1 / 3 / 3 / 4; align-self:center; }
+          .cs-mrow > :nth-child(5) { grid-area:1 / 4 / 3 / 5; align-self:center; }
+          .cs-mrow .cs-ellipsis { white-space:normal; }
+        }
+        @container (max-width: 520px) {
+          .cs-reprow, .cs-reprow6 { grid-template-columns:86px minmax(0,1fr) 46px 46px 46px; gap:5px; padding-bottom:8px; border-bottom:1px solid ${theme.borderTable}; }
+          .cs-reprow > :nth-child(2) { grid-area:1 / 2 / 2 / 5; }
+          .cs-reprow > :nth-child(7) { grid-area:1 / 5 / 2 / 6; justify-self:center; }
+          .cs-reprow6 > :nth-child(2) { grid-area:1 / 2 / 2 / 6; }
+          .cs-reprow > :nth-child(3), .cs-reprow6 > :nth-child(3) { grid-area:2 / 1 / 3 / 3; }
+        }
+
+        /* 試合履歴。スマホでは1試合を3段(日時と勝者 / ブルー / レッド)に組み替え、横スクロールなしで読めるようにする */
+        .cs-hist-when > span { display:inline-block; }
+        @media (max-width: 640px) {
+          table.cs-hist, table.cs-hist > tbody, table.cs-hist > tbody > tr, table.cs-hist > tbody > tr > td[colspan] { display:block; }
+          table.cs-hist > thead { display:none; }
+          table.cs-hist > tbody > tr.cs-hist-row { display:grid; grid-template-columns:24px 1fr auto auto; border-bottom:1px solid ${theme.borderTable}; }
+          table.cs-hist > tbody > tr.cs-hist-row > td { border-bottom:none; text-align:left; padding:7px 6px; }
+          table.cs-hist > tbody > tr.cs-hist-row > td.cs-hist-team { order:1; grid-column:1 / -1; padding:3px 8px 6px 10px; }
+          td.cs-hist-team.is-a { box-shadow:inset 3px 0 0 ${theme.sideA}; }
+          td.cs-hist-team.is-b { box-shadow:inset 3px 0 0 ${theme.sideB}; }
         }
       `}</style>
 
-      <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 4, flexWrap: "wrap" }}>
-        <h1 style={{
-          fontFamily: "var(--cs-font)", fontSize: 34, fontWeight: 700, margin: 0,
+      <div className="cs-head" style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 4, flexWrap: "wrap" }}>
+        <h1 className="cs-title" style={{
+          fontFamily: "var(--cs-font)", fontWeight: 700, margin: 0,
           color: theme.text,
           letterSpacing: "0.02em",
         }}>
           CUSTOM RIFT LEDGER
         </h1>
-        <span style={{ fontSize: 15, color: theme.textSub }}>{t("header.001")}</span>
-        <span style={{ marginLeft: "auto", position: "relative" }}>
+        <span className="cs-hide-mobile" style={{ fontSize: 15, color: theme.textSub }}>{t("header.001")}</span>
+        <span className="cs-head-anchor" style={{ marginLeft: "auto", position: "relative" }}>
           <button className="cs-btn-ghost" title={t("changelog.001")} style={{ padding: "6px 10px", display: "flex", alignItems: "center", gap: 6 }}
             onClick={() => { setChangelogOpen(!changelogOpen); setChangelogAll(false); }}>
             <Sparkles size={16} />
-            <span style={{ fontSize: 13 }}>{t("changelog.001")}</span>
+            <span className="cs-hide-mobile" style={{ fontSize: 13 }}>{t("changelog.001")}</span>
           </button>
           {changelogOpen && (
-            <div style={{ ...cardStyle, position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 20, width: 340, padding: 14 }}>
+            <div className="cs-pop" style={{ ...cardStyle, position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 20, width: 340, padding: 14 }}>
               <div style={{ fontSize: 13, color: theme.textSub, marginBottom: 10, fontWeight: 700 }}>{t("changelog.002")}</div>
               <div className="cs-scroll" style={{ display: "flex", flexDirection: "column", gap: 10, maxHeight: "60vh", overflowY: "auto" }}>
                 {(changelogAll ? CHANGELOG : CHANGELOG.slice(0, CHANGELOG_SHOWN)).map((c, i) => (
@@ -6178,24 +6264,24 @@ export default function CustomStats() {
             </div>
           )}
         </span>
-        <span style={{ fontSize: 13, color: theme.textSub, border: `1px solid ${theme.borderInput}`, borderRadius: 6, padding: "4px 12px" }}>
+        <span className="cs-head-status" style={{ fontSize: 13, color: theme.textSub, border: `1px solid ${theme.borderInput}`, borderRadius: 6, padding: "4px 12px" }}>
           {t("header.002")} {ddVer ? t("header.024", { ver: ddVer }) : t("header.003")}
         </span>
-        <span style={{ position: "relative" }}>
-          <button className="cs-btn-ghost" title={t("header.004")} style={{ padding: "6px 10px" }}
+        <span className="cs-head-anchor" style={{ position: "relative" }}>
+          <button className="cs-btn-ghost" title={t("header.004")} style={{ padding: "6px 10px", display: "flex", alignItems: "center" }}
             onClick={() => setThemePickerOpen(!themePickerOpen)}>
             <Palette size={16} />
           </button>
           {themePickerOpen && (
-            <div style={{ ...cardStyle, position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 20, width: 220, padding: 14 }}>
+            <div className="cs-pop" style={{ ...cardStyle, position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 20, width: 330, padding: 14 }}>
               <div style={{ fontSize: 13, color: theme.textSub, marginBottom: 10 }}>{t("header.005")}</div>
               <label style={{ fontSize: 13, color: theme.textSub, display: "block", marginBottom: 3 }}>{t("header.006")}</label>
-              <select className="cs-input" style={{ width: "100%", marginBottom: 10 }} value={colorKey} onChange={(e) => setColorKey(e.target.value)}>
-                {THEME_LIST.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+              <select className="cs-input" style={{ width: "100%", marginBottom: 10, fontSize: 14 }} value={colorKey} onChange={(e) => setColorKey(e.target.value)}>
+                {THEME_LIST.map((x) => <option key={x.key} value={x.key}>{t(x.nameKey)}</option>)}
               </select>
               <label style={{ fontSize: 13, color: theme.textSub, display: "block", marginBottom: 3 }}>{t("header.007")}</label>
-              <select className="cs-input" style={{ width: "100%" }} value={fontKey} onChange={(e) => setFontKey(e.target.value)}>
-                {FONT_LIST.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+              <select className="cs-input" style={{ width: "100%", fontSize: 14 }} value={fontKey} onChange={(e) => setFontKey(e.target.value)}>
+                {FONT_LIST.map((x) => <option key={x.key} value={x.key}>{t(x.nameKey)}</option>)}
               </select>
               <label style={{ fontSize: 13, color: theme.textSub, display: "block", marginTop: 10, marginBottom: 3 }}>Language / 言語 / 언어</label>
               <div style={{ display: "flex", gap: 6 }}>
@@ -6277,16 +6363,16 @@ export default function CustomStats() {
         return (
           <>
             <div style={{ ...cardStyle, padding: "12px 14px 10px", marginBottom: 18 }}>
-            <div className="cs-scroll" style={{ display: "flex", gap: 6, overflowX: "auto", marginBottom: 10 }}>
+            <div className="cs-scroll cs-navrow cs-navgroup" style={{ gap: 6, marginBottom: 10 }}>
               {GROUPS.map((g) => {
                 const on = curGroup.key === g.key;
                 return (
-                <button key={g.key} onClick={() => setTab(g.tabs[0].id)}
+                <button key={g.key} data-on={on ? "1" : undefined} onClick={() => setTab(g.tabs[0].id)}
                   style={{
-                    display: "flex", alignItems: "center", gap: 6, padding: "10px 18px", borderRadius: 8,
+                    display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", borderRadius: 8,
                     border: `1px solid ${on ? "transparent" : theme.borderTable}`,
                     background: on ? "linear-gradient(135deg, var(--cs-btnFrom), var(--cs-btnTo))" : theme.surfaceAlt,
-                    color: on ? "#FFFFFF" : theme.textSub,
+                    color: on ? theme.onBtn : theme.textSub,
                     fontWeight: on ? 700 : 500, fontSize: 15, fontFamily: "inherit",
                     cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0, // 狭い画面では潰さず横スクロール
                   }}>
@@ -6294,7 +6380,7 @@ export default function CustomStats() {
                 </button>
               );})}
             </div>
-            <div className="cs-scroll" style={{ display: "flex", gap: 4, overflowX: "auto", borderTop: `1px solid ${theme.borderTable}`, paddingTop: 10 }}>
+            <div className="cs-scroll cs-navrow" style={{ gap: 4, borderTop: `1px solid ${theme.borderTable}`, paddingTop: 10 }}>
               {curGroup.tabs.map((tb) => (
                 <TabButton key={tb.id} active={tab === tb.id} onClick={() => setTab(tb.id)} icon={tb.icon} label={tb.label} badge={tb.badge} />
               ))}
@@ -6319,6 +6405,7 @@ export default function CustomStats() {
           {leaderboard.length === 0 ? (
             <EmptyState text={t("board.002")} />
           ) : (
+            <div className="cs-scroll">
             <table className="cs-table">
               <thead>
                 <tr><th>#</th><th>{t("shell.028")}</th><th>{t("shell.030")}</th><th>{t("board.003")}</th><th>{t("board.004")}</th><th>{t("board.005")}</th><th>{t("board.006")}</th><th>{t("board.007")}</th><th>KD/A</th><th>{t("board.008")}</th></tr>
@@ -6342,7 +6429,7 @@ export default function CustomStats() {
                     if (prevRank == null) {
                       rankChange = <span style={{ fontSize: 12, color: theme.accent, fontWeight: 700, whiteSpace: "nowrap" }}>NEW</span>;
                     } else if (prevRank > curRank) {
-                      rankChange = <span style={{ fontSize: 12, color: "#2E7D32", fontWeight: 700, whiteSpace: "nowrap" }}>▲{prevRank - curRank}</span>;
+                      rankChange = <span style={{ fontSize: 12, color: theme.profGood, fontWeight: 700, whiteSpace: "nowrap" }}>▲{prevRank - curRank}</span>;
                     } else if (prevRank < curRank) {
                       rankChange = <span style={{ fontSize: 12, color: theme.teamB, fontWeight: 700, whiteSpace: "nowrap" }}>▼{curRank - prevRank}</span>;
                     } else {
@@ -6382,7 +6469,7 @@ export default function CustomStats() {
                             <img key={j} src={h.won ? WIN_BADGE_IMG : LOSE_BADGE_IMG} alt={h.won ? t("shell.034") : t("shell.035")} title={h.won ? t("shell.034") : t("shell.035")}
                               style={{ width: 22, height: 22, objectFit: "contain", background: "var(--cs-badgeBg)", borderRadius: 4 }} />
                           ))}
-                          {roleHistory.length === 0 && <span style={{ fontSize: 13, color: theme.faintAccent }}>-</span>}
+                          {roleHistory.length === 0 && <span style={{ fontSize: 13, color: theme.textFaint }}>-</span>}
                         </div>
                       </td>
                     </tr>
@@ -6390,6 +6477,7 @@ export default function CustomStats() {
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       )}
@@ -6508,7 +6596,7 @@ export default function CustomStats() {
                 {["A", "B"].map((side) => (
                   <div key={side} style={{ ...cardStyle, borderColor: side === "A" ? theme.sideA : theme.sideB }}>
                     <label style={{ ...labelStyle, color: side === "A" ? theme.sideA : theme.sideB, fontWeight: 700 }}>{sideLabel(side)}</label>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 8 }}>
+                    <div className="cs-repbox" style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 8 }}>
                       {teamOf(side).map((e) => (
                         <div key={e.playerId} className="cs-reprow">
                           <select className="cs-input" style={{ padding: "5px 4px" }} value={e.role} onChange={(ev) => setEntryRole(e.playerId, ev.target.value)}>
@@ -6613,7 +6701,8 @@ export default function CustomStats() {
                       <MatchTeams m={m} nameOf={nameOf} />
                       {/* KDA/チャンプ詳細(画像と突き合わせやすいよう一覧表示) */}
                       {m.kda && Object.keys(m.kda).length > 0 && (
-                        <table className="cs-table" style={{ marginTop: 8, fontSize: 14 }}>
+                        <div className="cs-scroll" style={{ marginTop: 8 }}>
+                        <table className="cs-table" style={{ fontSize: 14 }}>
                           <thead><tr><th>{t("shell.028")}</th><th>{t("shell.030")}</th><th>{t("report.017")}</th><th>KDA</th></tr></thead>
                           <tbody>
                             {m.entries.map((e) => (
@@ -6626,6 +6715,7 @@ export default function CustomStats() {
                             ))}
                           </tbody>
                         </table>
+                        </div>
                       )}
                     </div>
                     {m.image && (
@@ -6828,18 +6918,18 @@ export default function CustomStats() {
           <div>
             <div style={{ ...cardStyle, marginBottom: 14, display: "flex", gap: 20, flexWrap: "wrap", alignItems: "center" }}>
               <div style={{ fontSize: 15, fontWeight: 700, color: theme.textSub }}>{t("records.025", { n: sideTotal })}</div>
-              <div style={{ fontSize: 17, fontWeight: 700, color: theme.accentBright }}>
+              <div style={{ fontSize: 17, fontWeight: 700, color: theme.sideA }}>
                 {t("records.018")} {sideTotal ? Math.round(sideAgg.A / sideTotal * 100) : "-"}%
                 <span style={{ fontSize: 13, color: theme.textFaint, fontWeight: 400 }}> ({sideAgg.A}{t("records.019")}</span>
               </div>
-              <div style={{ fontSize: 17, fontWeight: 700, color: theme.teamB }}>
+              <div style={{ fontSize: 17, fontWeight: 700, color: theme.sideB }}>
                 {t("records.020")} {sideTotal ? Math.round(sideAgg.B / sideTotal * 100) : "-"}%
                 <span style={{ fontSize: 13, color: theme.textFaint, fontWeight: 400 }}> ({sideAgg.B}{t("records.019")}</span>
               </div>
               {sideTotal > 0 && (
                 <div style={{ flex: "1 1 160px", minWidth: 120, height: 10, borderRadius: 5, overflow: "hidden", display: "flex", border: `1px solid ${theme.border}` }}>
-                  <div style={{ width: `${(sideAgg.A / sideTotal) * 100}%`, background: theme.accentBright }} />
-                  <div style={{ flex: 1, background: theme.teamB }} />
+                  <div style={{ width: `${(sideAgg.A / sideTotal) * 100}%`, background: theme.sideA }} />
+                  <div style={{ flex: 1, background: theme.sideB }} />
                 </div>
               )}
             </div>
@@ -6876,8 +6966,9 @@ export default function CustomStats() {
                   )}
                 </div>
                 {active.rows.length === 0 ? (
-                  <div style={{ fontSize: 15, color: theme.faintAccent }}>{t("records.024")}</div>
+                  <div style={{ fontSize: 15, color: theme.textFaint }}>{t("records.024")}</div>
                 ) : (
+                  <div className="cs-scroll">
                   <table className="cs-table">
                     <thead><tr><th>#</th>{active.cols.map((cl) => <th key={cl.label}>{cl.label}</th>)}</tr></thead>
                     <tbody>
@@ -6890,6 +6981,7 @@ export default function CustomStats() {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 )}
               </div>
 
@@ -6949,7 +7041,7 @@ export default function CustomStats() {
                         <div style={{ fontSize: 13, color: theme.textSub, marginBottom: 8, fontWeight: 700 }}>{t("records.016")}</div>
                         <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 8 }}>
                           {detail.recent.length === 0 ? (
-                            <span style={{ fontSize: 13, color: theme.faintAccent }}>{t("stats.015")}</span>
+                            <span style={{ fontSize: 13, color: theme.textFaint }}>{t("stats.015")}</span>
                           ) : detail.recent.map((h, i) => (
                             <img key={i} src={h.won ? WIN_BADGE_IMG : LOSE_BADGE_IMG} alt={h.won ? t("shell.034") : t("shell.035")} title={h.won ? t("shell.034") : t("shell.035")}
                               style={{ width: 26, height: 26, objectFit: "contain", background: "var(--cs-badgeBg)", borderRadius: 4, padding: 1 }} />
@@ -6974,13 +7066,13 @@ export default function CustomStats() {
                       <div style={cardStyle}>
                         <div style={{ fontSize: 13, color: theme.textSub, marginBottom: 8, fontWeight: 700 }}>{t("records.029")}</div>
                         {(pairRoleSplit ? detail.synergyRoleList : detail.synergyList).length === 0 ? (
-                          <div style={{ fontSize: 13, color: theme.faintAccent }}>{t("records.024")}</div>
+                          <div style={{ fontSize: 13, color: theme.textFaint }}>{t("records.024")}</div>
                         ) : (pairRoleSplit ? detail.synergyRoleList : detail.synergyList).map((x) => pairRow(x, theme.accentBright))}
                       </div>
                       <div style={cardStyle}>
                         <div style={{ fontSize: 13, color: theme.textSub, marginBottom: 8, fontWeight: 700 }}>{t("records.030")}</div>
                         {(pairRoleSplit ? detail.counterRoleList : detail.counterList).length === 0 ? (
-                          <div style={{ fontSize: 13, color: theme.faintAccent }}>{t("records.024")}</div>
+                          <div style={{ fontSize: 13, color: theme.textFaint }}>{t("records.024")}</div>
                         ) : (pairRoleSplit ? detail.counterRoleList : detail.counterList).map((x) => pairRow(x, theme.teamB))}
                       </div>
                     </div>
@@ -7006,6 +7098,7 @@ export default function CustomStats() {
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16, alignItems: "start" }}>
             <div>
+              <div style={{ fontSize: 15, color: theme.textSub, marginBottom: 6, fontWeight: 700 }}>{t("board.017")}</div>
               <table className="cs-table">
                 <thead><tr><th>{t("board.016")}</th><th>{t("board.017")}</th></tr></thead>
                 <tbody>
@@ -7102,9 +7195,9 @@ export default function CustomStats() {
           };
         };
         const sideCell = (s, align) => {
-          if (!s) return <td colSpan={2} style={{ color: theme.textFaint }}>-</td>;
+          if (!s) return <td style={{ color: theme.textFaint }}>-</td>;
           return (
-            <td style={{ textAlign: align, padding: "10px 12px" }}>
+            <td style={{ textAlign: align, padding: "10px 8px", whiteSpace: "normal" }}>
               <div style={{ fontWeight: 700, fontSize: 16, display: "flex", alignItems: "center", gap: 6, justifyContent: align === "right" ? "flex-end" : "flex-start" }}>
                 {align === "right" && s.url && (
                   <a href={s.url} target="_blank" rel="noopener noreferrer" title={t("scoutMulti.002")} style={{ color: theme.accentBright, display: "inline-flex" }}>
@@ -7171,6 +7264,7 @@ export default function CustomStats() {
                 </div>
               );
             })()}
+            <div className="cs-scroll">
             <table className="cs-table">
               <thead>
                 <tr>
@@ -7224,6 +7318,7 @@ export default function CustomStats() {
                 })}
               </tbody>
             </table>
+            </div>
             {brWarnRoles.size > 0 && (
               <div style={{ fontSize: 13, color: theme.textSub, marginTop: 8 }}>
                 {t("scoutMulti.022", { th: matchupThreshold })}
@@ -7349,29 +7444,29 @@ export default function CustomStats() {
                     })}
                   </SegGroup>
                 </div>
-                <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-                  <div style={{ ...cardStyle, flex: "1 1 160px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 16 }}>
+                  <div style={cardStyle}>
                     <div style={{ fontSize: 14, color: theme.textSub, marginBottom: 6 }}>{t("stats.010")}</div>
                     <div style={{ fontSize: 24, fontWeight: 700 }}>
                       {approvedMatches.length ? Math.round(profile.games / approvedMatches.length * 100) : 0}%
                       <span style={{ fontSize: 14, color: theme.textFaint, fontWeight: 400 }}>{t("stats.027", { a: profile.games, b: approvedMatches.length })}</span>
                     </div>
                   </div>
-                  <div style={{ ...cardStyle, flex: "1 1 160px" }}>
+                  <div style={cardStyle}>
                     <div style={{ fontSize: 14, color: theme.textSub, marginBottom: 6 }}>{t("records.015")}</div>
                     <div style={{ fontSize: 24, fontWeight: 700 }}>
                       {profile.kdaRatio.toFixed(2)}
                       {cmpAvg.kdaRatio != null && <span style={{ fontSize: 14, color: theme.textFaint, fontWeight: 400 }}> {t("records.035", { v: cmpAvg.kdaRatio.toFixed(2) })}</span>}
                     </div>
                   </div>
-                  <div style={{ ...cardStyle, flex: "1 1 160px" }}>
+                  <div style={cardStyle}>
                     <div style={{ fontSize: 14, color: theme.textSub, marginBottom: 6 }}>{t("board.006")}</div>
                     <div style={{ fontSize: 24, fontWeight: 700 }}>
                       {Math.round(profile.wr * 100)}%
                       {cmpAvg.wr != null && <span style={{ fontSize: 14, color: theme.textFaint, fontWeight: 400 }}> {t("records.035", { v: `${Math.round(cmpAvg.wr * 100)}%` })}</span>}
                     </div>
                   </div>
-                  <div style={{ ...cardStyle, flex: "1 1 200px" }}>
+                  <div style={cardStyle}>
                     <div style={{ fontSize: 14, color: theme.textSub, marginBottom: 6 }}>{t("stats.012")}</div>
                     {["A", "B"].map((s) => {
                       const st = profile.sideStat[s];
@@ -7411,13 +7506,13 @@ export default function CustomStats() {
                           <div style={cardStyle}>
                             <div style={{ fontSize: 14, color: theme.textSub, marginBottom: 8, fontWeight: 700 }}>{t("records.029")}</div>
                             {(pairRoleSplit ? profile.synergyRoleList : profile.synergyList).length === 0 ? (
-                              <div style={{ fontSize: 13, color: theme.faintAccent }}>{t("records.024")}</div>
+                              <div style={{ fontSize: 13, color: theme.textFaint }}>{t("records.024")}</div>
                             ) : (pairRoleSplit ? profile.synergyRoleList : profile.synergyList).map((x) => pairRow(x, theme.accentBright))}
                           </div>
                           <div style={cardStyle}>
                             <div style={{ fontSize: 14, color: theme.textSub, marginBottom: 8, fontWeight: 700 }}>{t("records.030")}</div>
                             {(pairRoleSplit ? profile.counterRoleList : profile.counterList).length === 0 ? (
-                              <div style={{ fontSize: 13, color: theme.faintAccent }}>{t("records.024")}</div>
+                              <div style={{ fontSize: 13, color: theme.textFaint }}>{t("records.024")}</div>
                             ) : (pairRoleSplit ? profile.counterRoleList : profile.counterList).map((x) => pairRow(x, theme.teamB))}
                           </div>
                         </div>
@@ -7430,7 +7525,7 @@ export default function CustomStats() {
                               <img key={j} src={h.won ? WIN_BADGE_IMG : LOSE_BADGE_IMG} alt={h.won ? t("shell.034") : t("shell.035")} title={h.won ? t("shell.034") : t("shell.035")}
                                 style={{ width: 34, height: 34, objectFit: "contain", flexShrink: 0, background: "var(--cs-badgeBg)", borderRadius: 5, padding: 1 }} />
                             ))}
-                            {profile.history.length === 0 && <span style={{ fontSize: 14, color: theme.faintAccent }}>{t("stats.015")}</span>}
+                            {profile.history.length === 0 && <span style={{ fontSize: 14, color: theme.textFaint }}>{t("stats.015")}</span>}
                           </div>
                         </div>
                         <div style={{ ...cardStyle, marginBottom: 16 }}>
@@ -7450,20 +7545,20 @@ export default function CustomStats() {
                         <div style={{ ...cardStyle, marginBottom: 16 }}>
                           <div style={{ fontSize: 14, color: theme.textSub, marginBottom: 8, fontWeight: 700 }}>{t("stats.016")}</div>
                           {topChamps.length ? (
-                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", gap: 8 }}>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                               {topChamps.map(([n, cnt]) => (
-                                <div key={n} style={{ display: "flex", alignItems: "center", gap: 6, border: `1px solid ${theme.borderInput}`, borderRadius: 6, padding: "6px 8px", fontSize: 14 }}>
+                                <div key={n} style={{ whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 6, border: `1px solid ${theme.borderInput}`, borderRadius: 6, padding: "6px 8px", fontSize: 14 }}>
                                   <ChampIcon name={n} />{champLabel(n)}({cnt})
                                 </div>
                               ))}
                             </div>
-                          ) : <span style={{ fontSize: 14, color: theme.faintAccent }}>{t("stats.015")}</span>}
+                          ) : <span style={{ fontSize: 14, color: theme.textFaint }}>{t("stats.015")}</span>}
                         </div>
                       </div>
                     </div>
 
                     {trendText && (
-                      <div style={{ ...cardStyle, marginBottom: 16 }}>
+                      <div style={{ ...cardStyle, margin: "16px 0" }}>
                         <div style={{ fontSize: 14, color: theme.textSub, marginBottom: 6, fontWeight: 700 }}>{t("stats.038")}</div>
                         <div style={{ fontSize: 14, lineHeight: 1.7 }}>{trendText}</div>
                       </div>
@@ -7474,7 +7569,8 @@ export default function CustomStats() {
                 {statsSubTab === "roleChamp" && (
                   <>
                     <div style={{ fontSize: 16, color: theme.textSub, marginBottom: 6 }}>{t("stats.017")}</div>
-                    <table className="cs-table" style={{ marginBottom: 20 }}>
+                    <div className="cs-scroll" style={{ marginBottom: 20 }}>
+                    <table className="cs-table">
                       <thead><tr><th>{t("shell.030")}</th><th>{t("stats.018")}</th><th>{t("stats.019")}</th><th>{t("board.004")}</th><th>{t("stats.020")}</th><th>{t("stats.021")}</th><th>{t("board.007")}</th></tr></thead>
                       <tbody>
                         {byRole.map((r) => {
@@ -7495,6 +7591,7 @@ export default function CustomStats() {
                         })}
                       </tbody>
                     </table>
+                    </div>
 
                     <div style={{ fontSize: 16, color: theme.textSub, marginBottom: 6 }}>
                       {t("stats.022")}<span style={{ fontSize: 13, color: theme.textFaint, marginLeft: 6 }}>{t("stats.044")}</span>
@@ -7517,7 +7614,8 @@ export default function CustomStats() {
                       const shown = champExpanded ? rows : rows.slice(0, 5);
                       return (
                         <>
-                        <table className="cs-table" style={{ marginBottom: rows.length > 5 ? 6 : 20 }}>
+                        <div className="cs-scroll" style={{ marginBottom: rows.length > 5 ? 6 : 20 }}>
+                        <table className="cs-table">
                           <thead><tr><th>{t("shell.031")}</th><th>{t("stats.020")}</th><th>{t("stats.021")}</th><th>{t("board.006")}</th><th>{t("board.007")}</th></tr></thead>
                           <tbody>
                             {shown.map(([name, b]) => (
@@ -7533,6 +7631,7 @@ export default function CustomStats() {
                             ))}
                           </tbody>
                         </table>
+                        </div>
                         {rows.length > 5 && (
                           <div style={{ marginBottom: 20 }}>
                             <button className="cs-btn-ghost" style={{ padding: "4px 14px", fontSize: 13 }}
@@ -7577,6 +7676,7 @@ export default function CustomStats() {
                     ) : (
                       <>
                       <div style={{ fontSize: 13, color: theme.textFaint, marginBottom: 8 }}>{t("stats.045")}{t("stats.046")}</div>
+                      <div className="cs-scroll">
                       <table className="cs-table">
                         <thead><tr><th></th><th>{t("shell.027")}</th><th>{t("stats.037")}</th><th>{t("shell.030")}</th><th>{t("shell.031")}</th><th>KDA</th><th>{t("shell.032")}</th><th>{t("stats.025")}</th></tr></thead>
                         <tbody>
@@ -7606,7 +7706,7 @@ export default function CustomStats() {
                             </tr>
                             {open && (
                               <tr>
-                                <td colSpan={8} style={{ background: theme.surfaceAlt, padding: "12px 14px" }}>
+                                <td colSpan={8} style={{ background: theme.surfaceAlt, padding: "12px 14px", whiteSpace: "normal" }}>
                                   {renderMatchTeams(m, sp.id)}
                                 </td>
                               </tr>
@@ -7616,6 +7716,7 @@ export default function CustomStats() {
                           })}
                         </tbody>
                       </table>
+                      </div>
                       </>
                     )}
                   </>
@@ -7645,7 +7746,7 @@ export default function CustomStats() {
                               {kdaRows.length > 0 && ` / ${t("board.007")} ${avg("k")}/${avg("d")}/${avg("a")}`}
                             </div>
                             <div style={{ fontSize: 13, color: theme.textFaint, marginBottom: 10 }}>{t("stats.045")}</div>
-                            <div style={{ overflowX: "auto" }}>
+                            <div className="cs-scroll">
                               <table className="cs-table">
                                 <thead><tr><th></th><th>{t("shell.027")}</th><th>{t("stats.037")}</th><th>{t("shell.030")}</th><th>KDA</th><th>{t("stats.043")}</th><th>{t("shell.032")}</th><th>{t("stats.025")}</th></tr></thead>
                                 <tbody>
@@ -7676,7 +7777,7 @@ export default function CustomStats() {
                                         </tr>
                                         {open && (
                                           <tr>
-                                            <td colSpan={8} style={{ background: theme.surfaceAlt, padding: "12px 14px" }}>
+                                            <td colSpan={8} style={{ background: theme.surfaceAlt, padding: "12px 14px", whiteSpace: "normal" }}>
                                               {renderMatchTeams(m, sp.id)}
                                             </td>
                                           </tr>
@@ -8038,7 +8139,7 @@ export default function CustomStats() {
                 </div>
 
                 <div style={{ fontSize: 13, color: theme.textSub, marginBottom: 6, fontWeight: 700 }}>{t("attend.025")}</div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(90px, 130px))", gap: 6, marginBottom: 6 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(90px, 1fr))", gap: 6, marginBottom: 6, maxWidth: 674 }}>
                   {ROLES.map((r) => {
                     const wanted = (myPlayer.prefRoles || []).includes(r);
                     const isNg = (myPlayer.ngRoles || []).includes(r);
@@ -8047,11 +8148,11 @@ export default function CustomStats() {
                         style={{
                           cursor: "pointer", textAlign: "center", padding: "8px 4px", borderRadius: 6,
                           background: isNg ? theme.teamB : wanted ? theme.accent : theme.surfaceAlt,
-                          color: isNg || wanted ? "#FFF8EC" : theme.text,
+                          color: isNg || wanted ? theme.onAccent : theme.text,
                         }}>
                         <div style={{ fontSize: 13, fontWeight: 700 }}>{r}{wanted && " ★"}{isNg && " ✕"}</div>
                         <div style={{ fontSize: 17, fontWeight: 700 }}>{myPlayer.roles[r].mu.toFixed(1)}</div>
-                        <div style={{ fontSize: 11, opacity: 0.85 }}>{t("board.019")}<ProfBadge prof={myPlayer.roles[r].prof} /></div>
+                        <div style={{ fontSize: 11, opacity: 0.85 }}>{t("board.019")}<ProfBadge prof={myPlayer.roles[r].prof} plain={isNg || wanted} /></div>
                       </div>
                     );
                   })}
@@ -8242,7 +8343,7 @@ export default function CustomStats() {
                       <span style={{ fontWeight: 700, color: col.color }}>{arr.length}</span>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      {shown.length === 0 ? <span style={{ fontSize: 13, color: theme.faintAccent }}>-</span> : shown.map((p) => renderCard(p, col.key))}
+                      {shown.length === 0 ? <span style={{ fontSize: 13, color: theme.textFaint }}>-</span> : shown.map((p) => renderCard(p, col.key))}
                     </div>
                     {arr.length > 6 && !attendExpanded[col.key] && (
                       <button className="cs-btn-ghost" style={{ marginTop: 8, padding: "3px 10px", fontSize: 13, width: "100%" }}
@@ -8263,18 +8364,18 @@ export default function CustomStats() {
         <div>
           <div style={{ ...cardStyle, marginBottom: 16 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
-              <label style={{ ...labelStyle, marginBottom: 0 }}>{t("queue.001")}</label>
+              <label style={{ ...labelStyle, marginBottom: 0, whiteSpace: "normal" }}>{t("queue.001")}</label>
               <button className="cs-btn-ghost" style={{ padding: "3px 10px", fontSize: 13 }} title={t("balance.006")} onClick={resetTodayCount}>{t("balance.007")}</button>
             </div>
             {activePlayersByQueue.length === 0 ? (
               <div style={{ fontSize: 13, color: theme.textFaint }}>{t("queue.002")}</div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <div style={{ columns: "280px auto", columnGap: 24 }}>
                 {activePlayersByQueue.map((p, i) => {
                   const seatCandidate = initialSeatIds.has(p.id);
                   return (
                     <div key={p.id} style={{
-                      display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", borderRadius: 4,
+                      display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", borderRadius: 4, breakInside: "avoid", marginBottom: 2,
                       background: seatCandidate ? "rgba(217,143,50,0.08)" : "transparent",
                     }}>
                       <span style={{ fontSize: 13, color: seatCandidate ? theme.accentBright : theme.textFaint, fontWeight: 700, width: 22, textAlign: "right" }}>{i + 1}</span>
@@ -8340,7 +8441,7 @@ export default function CustomStats() {
                                 style={{
                                   width: 22, height: 22, borderRadius: "50%", border: `1px solid ${theme.borderInput}`, padding: 0, flexShrink: 0,
                                   background: newProfs[r] === pf ? theme.accent : theme.surfaceWhite,
-                                  color: newProfs[r] === pf ? "#FFF8EC" : theme.textSub,
+                                  color: newProfs[r] === pf ? theme.onAccent : theme.textSub,
                                   fontSize: 12, cursor: "pointer", lineHeight: 1,
                                 }}>
                                 {pf}
@@ -8358,7 +8459,7 @@ export default function CustomStats() {
 
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, paddingTop: 14, borderTop: `1px solid ${theme.borderTable}` }}>
                 <span style={{ fontSize: 12, color: theme.textFaint }}>{t("players.067")}</span>
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginLeft: "auto" }}>
                   <button className="cs-btn-ghost" onClick={resetNewPlayerForm}>{t("players.044")}</button>
                   <button className="cs-btn" onClick={addPlayer}><UserPlus size={14} style={{ marginRight: 4, verticalAlign: -2 }} />{t("players.068")}</button>
                 </div>
@@ -8552,7 +8653,7 @@ export default function CustomStats() {
                                     style={{
                                       padding: "5px 9px", fontSize: 12, border: "none", cursor: "pointer", whiteSpace: "nowrap",
                                       background: on ? theme.accent : theme.surfaceWhite,
-                                      color: on ? "#FFF8EC" : theme.textSub, fontWeight: on ? 700 : 400,
+                                      color: on ? theme.onAccent : theme.textSub, fontWeight: on ? 700 : 400,
                                     }}>
                                     {label}
                                   </button>
@@ -8571,10 +8672,10 @@ export default function CustomStats() {
                                   borderRadius: 6, padding: "4px 2px", textAlign: "center", minWidth: 46,
                                   background: isNg ? theme.teamB : wanted ? theme.accent : theme.surfaceAlt,
                                   border: isNg || wanted ? "none" : `1px solid ${theme.borderInput}`,
-                                  color: isNg || wanted ? "#FFF8EC" : theme.text,
+                                  color: isNg || wanted ? theme.onAccent : theme.text,
                                 }}>
                                   <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.02em" }}>
-                                    {wanted && "★"}{isNg && "✕"}<ProfBadge prof={p.roles[r].prof} />
+                                    {wanted && "★"}{isNg && "✕"}<ProfBadge prof={p.roles[r].prof} plain={isNg || wanted} />
                                   </div>
                                   <div style={{ fontSize: 15, fontWeight: 700 }}>{p.roles[r].mu.toFixed(1)}</div>
                                 </div>
@@ -8812,11 +8913,11 @@ function ChampPickTab({ matches, players, ChampIcon, onOpenPlayer }) {
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {r.users.filter((u) => nameOf.has(u.id)).slice(0, 3).map((u) => (
                         <span key={u.id} onClick={() => onOpenPlayer(u.id)} style={{
-                          display: "inline-flex", cursor: "pointer", whiteSpace: "nowrap", lineHeight: 1.6,
+                          display: "inline-flex", cursor: "pointer", whiteSpace: "nowrap", lineHeight: "24px", // 文字サイズが違っても上下がそろうよう行の高さを固定
                           border: `1px solid ${theme.borderInput}`, borderRadius: 6, overflow: "hidden",
                         }}>
-                          <span style={{ padding: "1px 8px", background: theme.surface }}>{nameOf.get(u.id)}</span>
-                          <b style={{ padding: "1px 7px", background: theme.surfaceAlt, borderLeft: `1px solid ${theme.borderInput}`, color: theme.accent, fontSize: 13 }}>{t("pick.009", { n: u.picks })}</b>
+                          <span style={{ padding: "0 8px", background: theme.surface }}>{nameOf.get(u.id)}</span>
+                          <b style={{ padding: "0 7px", background: theme.surfaceAlt, borderLeft: `1px solid ${theme.borderInput}`, color: theme.accent, fontSize: 14 }}>{t("pick.009", { n: u.picks })}</b>
                         </span>
                       ))}
                     </div>
@@ -8862,10 +8963,12 @@ function MatchHistoryTable({ matches, renderRow }) {
           ))}
         </div>
       )}
-      <table className="cs-table">
+      <div className="cs-scroll">
+      <table className="cs-table cs-hist">
         <thead><tr><th></th><th>{t("shell.027")}</th><th>{t("report.011")}</th><th>{t("report.012")}</th><th>{t("histP.006")}</th><th></th></tr></thead>
         <tbody>{list.map(renderRow)}</tbody>
       </table>
+      </div>
       {rest > 0 && (
         <button className="cs-btn-ghost" style={{ padding: "5px 16px", fontSize: 14, marginTop: 8 }} onClick={() => setLimit(limit + HIST_PAGE)}>
           {t("histAll.005", { n: rest })}
@@ -8892,7 +8995,7 @@ function MatchEditForm({ form, players, setEntryField, setKda, setEntryPlayer, s
       </datalist>
       <div className="cs-cols2" style={{ marginBottom: 10 }}>
         {["A", "B"].map((side) => (
-          <div key={side}>
+          <div key={side} className="cs-repbox">
             <div style={{ fontSize: 16, fontWeight: 700, color: side === "A" ? theme.sideA : theme.sideB, marginBottom: 6 }}>{sideLabel(side)}</div>
             {form.entries.map((e, idx) => ({ e, idx })).filter(({ e }) => e.team === side).map(({ e, idx }) => (
               <div key={idx} className="cs-reprow6" style={{ marginBottom: 6 }}>
@@ -8943,8 +9046,8 @@ function MatchTeams({ m, nameOf }) {
   );
   return (
     <div style={{ display: "flex", gap: 16, fontSize: 15 }}>
-      {side("A", theme.accentBright)}
-      {side("B", theme.teamB)}
+      {side("A", theme.sideA)}
+      {side("B", theme.sideB)}
     </div>
   );
 }
@@ -9026,7 +9129,7 @@ function SetupScreen() {
   const headStyle = { fontWeight: 700, fontSize: 16, marginBottom: 6, color: theme.accent };
   const noteStyle = { fontSize: 13, color: theme.textSub, marginBottom: 8, lineHeight: 1.6 };
   // 本体の共通スタイル(.cs-btn 等)は本体描画時にしか入らないため、閲覧PASS画面と同じくインラインで指定する
-  const btnStyle = { background: "linear-gradient(135deg,var(--cs-btnFrom),var(--cs-btnTo))", color: "#FFFFFF", border: "none", borderRadius: 6, padding: "9px 18px", fontSize: 15, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };
+  const btnStyle = { background: "linear-gradient(135deg,var(--cs-btnFrom),var(--cs-btnTo))", color: theme.onBtn, border: "none", borderRadius: 6, padding: "9px 18px", fontSize: 15, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };
   return (
     <div style={{ fontFamily: "var(--cs-font)", maxWidth: 720, margin: "24px auto", padding: "0 16px", color: theme.text, lineHeight: 1.6 }}>
       <h2 style={{ color: theme.accent, marginBottom: 4 }}>{t("handover.023")}</h2>

@@ -42,6 +42,7 @@ node src/synergy.test.mjs
 node src/pickRate.test.mjs
 node src/champCheck.test.mjs
 node src/matchHistory.test.mjs
+node src/theme.test.mjs
 
 # 5. ビルド
 npx vite build   # → dist/index.html(単一ファイル 約1.0MB)
@@ -66,6 +67,7 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 10. **統計抽出は常に `en_US`**、表示名のみ現在ロケール(アイテム効率)
 11. **韓国語表記**: 中黒は `·`(U+00B7)、括弧は半角、範囲は `~`
 12. **`customstats/settings` は `session` と別ノード** — session クリアで消えないようにするため
+13. **表(`cs-table`)は必ず `<div className="cs-scroll">` で包む** — 包まないと狭い画面でページごと横にはみ出す。試合履歴(`cs-hist`)・試合報告と編集(`cs-reprow`)・試合の詳細(`cs-mrow`)は幅が足りない時にCSSで段組みを変えるので、**セルの並び順(nth-child)を変えたらCSSも直す**。画面を変えたら 375px 幅でも確認する
 
 ---
 
@@ -74,7 +76,7 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 | ファイル | 行数 | 内容 |
 |---|---|---|
 | `src/CustomStats.jsx` | ~9100 | メイン(全UI・ロジック) |
-| `src/i18n.js` | ~2960 | 3言語辞書 **969キー**完全一致。画面に直接書く括弧・区切りは `paren()` / `brackets()` / `midDot()`(日本語=全角、英韓=半角) |
+| `src/i18n.js` | ~2960 | 3言語辞書 **990キー**完全一致。画面に直接書く括弧・区切りは `paren()` / `brackets()` / `midDot()`(日本語=全角、英韓=半角) |
 | `src/rating.js` | - | レート計算(純関数): initRoles / computeLaneUpdate / applyMatchToPlayers / recomputeAll(承認済みのみ適用)/ validateMatchEntries / patchPlayerById |
 | `src/rating.test.mjs` | - | 上記の単体テスト(現行の計算式の固定を含む) |
 | `src/lobby.js` / `src/lobby.test.mjs` | - | 2試合同時マッチングの卓分け(実力順 tier / 混ぜる mix)と、組めない時の卓間入替候補 |
@@ -89,7 +91,7 @@ Python等で一括置換した後は、必ず 1 → 5 の順で確認するこ�
 | `src/itemEfficiency.js` | 275 | アイテム金銭効率の純粋計算 |
 | `src/itemEfficiency.test.mjs` | 247 | 上記のNode単体テスト29件 |
 | `src/scoreboardOcr.js` | 318 | KDA読み取り |
-| `src/digitTemplates.js`, `src/theme.js` | - | 数字テンプレート、22テーマ・9書体。書体は**選んだものだけ** Google Fonts を `<link>` で読み込む(`loadFontCss`、全書体の一括読込はしない) |
+| `src/digitTemplates.js`, `src/theme.js` | - | 数字テンプレート、12テーマ・9書体(選択欄は定義順。配色の下限と似すぎは `theme.test.mjs` で検査。テーマを廃止する時は `RETIRED_THEMES` に移行先を足す。塗りつぶした面の文字は `theme.onAccent`。名前は `nameKey` で i18n から引く。日本語を直書きしない)。書体は**選んだものだけ** Google Fonts を `<link>` で読み込む(`loadFontCss`、全書体の一括読込はしない) |
 | `src/pageSource.js` | - | 起動時のHTML原本(引継ぎ用HTMLの生成元)。**`main.jsx` の最初の import から動かさない** |
 | `src/matchHistory.js` / `src/matchHistory.test.mjs` | - | 試合履歴の月分けと件数制限(純関数)。月を選べばその月は全件 |
 | `check_shadowing.mjs` / `check_i18n.mjs` | - | 検証スクリプト。`check_i18n` は用語の不統一(`TERMS`)・韓国語の助詞・JSXへの日本語直書き・保存値(champion / rank)の未翻訳表示も検出する |

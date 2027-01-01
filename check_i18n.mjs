@@ -8,6 +8,7 @@ import { DICT } from "./src/i18n.js";
 
 const raw = fs.readFileSync("./src/i18n.js", "utf8");
 const jsx = fs.readFileSync("./src/CustomStats.jsx", "utf8");
+const themeSrc = fs.readFileSync("./src/theme.js", "utf8"); // テーマ・書体の名前は theme.js の nameKey から引く
 let failed = 0;
 const fail = (msg) => { console.error("NG: " + msg); failed++; };
 
@@ -44,8 +45,8 @@ ja.forEach((k) => {
 
 // 5. コードからの参照が定義されているか / 定義が使われているか
 const usedT = new Set([...jsx.matchAll(/t\("([a-zA-Z]+\.\d+)"/g)].map((m) => m[1]));
-const usedLit = new Set([...jsx.matchAll(/"([a-zA-Z]+\.\d+)"/g)].map((m) => m[1])); // 定数経由参照も拾う
-[...usedT].filter((k) => !DICT.ja[k]).forEach((k) => fail(`コード参照だが未定義: ${k}`));
+const usedLit = new Set([...(jsx + themeSrc).matchAll(/"([a-zA-Z]+\.\d+)"/g)].map((m) => m[1])); // 定数経由参照も拾う
+[...usedT, ...[...themeSrc.matchAll(/nameKey: "([^"]+)"/g)].map((m) => m[1])].filter((k) => !DICT.ja[k]).forEach((k) => fail(`コード参照だが未定義: ${k}`));
 const unused = ja.filter((k) => !usedLit.has(k) && !k.startsWith("common."));
 if (unused.length) console.warn("警告: 未使用キー -> " + unused.join(", "));
 
@@ -88,6 +89,13 @@ const HARD = /[\u3040-\u30ff\u4e00-\u9fff（）]/;
   if (inJsx && HARD.test(text) && !/言語|^\s*日本語\s*$|^アンランク$/.test(text)) fail(`画面に直書き: CustomStats.jsx:${n.loc.start.line} ${text.trim().slice(0, 40)}`);
   for (const k in n) if (!["loc", "leadingComments", "trailingComments", "innerComments", "comments", "tokens"].includes(k)) walk(n[k], inJsx);
 })(ast, false);
+
+// 9b. テーマ・書体の名前を theme.js に直書きしない(言語を切り替えても変わらない)。全プリセットが nameKey を持つこと
+{
+  const { THEME_LIST, FONT_LIST } = await import("./src/theme.js");
+  [...THEME_LIST, ...FONT_LIST].filter((x) => !x.nameKey).forEach((x) => fail(`theme.js の ${x.key} に nameKey がない`));
+  if (/\b(label|name): "/.test(themeSrc)) fail("theme.js に名前の直書きがある(nameKey を使う)");
+}
 
 // 10. DB保存値(日本語)をそのまま表示しない: champion は champLabel()、ランクは rankLabel() / rankShortLang() を通す
 const RAW_FIELDS = new Set(["champion", "rank", "honorRank", "fromRank", "toRank"]);
